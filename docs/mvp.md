@@ -34,6 +34,14 @@ Missing files, skipped dependency/cache paths, binary files, and paths outside t
 
 Real LLM calls introduce provider configuration, API keys, latency, cost, nondeterminism, and secret-handling risk. Phase 1 uses a mock diagnosis provider so the redaction, parsing, context building, and reporting pipeline can be verified offline.
 
+## Phase 2C Diagnosis Provider Boundary
+
+Phase 2C keeps the mock provider as the only available provider while making the future provider boundary explicit. The CLI accepts `--provider mock`; unsupported provider names are rejected locally with clear errors.
+
+The project can render deterministic model-ready context text, but that text remains local in Phase 2C. It is redacted before crossing the provider boundary, and tests prove raw fixture secrets do not appear in model-ready context output.
+
+Real OpenAI, Anthropic, Gemini, or other LLM providers remain future opt-in work. They must not be required for build, test, typecheck, lint, or the local fixture demo.
+
 ## MVP Completion Standard
 
 The MVP is complete when:
@@ -47,3 +55,5 @@ The MVP is complete when:
 Phase 2A is complete when read-only GitHub analysis can select failed jobs by default, choose explicit jobs when requested, include bounded job metadata in context and reports, and fail with clear local errors for missing tokens, bad selections, or GitHub API read failures.
 
 Phase 2B is complete when local and fake-GitHub analysis can opt into bounded local repository context, repository snippets are redacted, missing/skipped files are handled deterministically, and all tests remain offline.
+
+Phase 2C is complete when provider selection defaults to mock, unsupported providers fail locally, model-ready context is deterministic and redacted, and no real LLM API key is required.

@@ -69,6 +69,20 @@ tests/test_auth.py:42: AssertionError`
     expect(output).not.toContain("raw-secret-value");
   });
 
+  it("rejects unsupported diagnosis providers without external calls", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ci-doctor-"));
+    const logPath = join(dir, "pytest.log");
+    await writeFile(logPath, "FAILED tests/test_auth.py::test_login - AssertionError");
+
+    await expect(
+      runAnalyze({
+        logs: logPath,
+        provider: "openai",
+        format: "markdown"
+      })
+    ).rejects.toThrow('Diagnosis provider "openai" is not available in Phase 2C');
+  });
+
   it.each([
     ["pytest-failure.log", "Test", "pytest test failure"],
     ["vitest-failure.log", "Test", "Vitest/Jest test failure"],

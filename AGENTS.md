@@ -24,7 +24,82 @@ This repository is being advanced in goal mode. Each phase must stay diagnosis-f
 
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 
-### Current Phase: Phase 2B Read-only Repository Context
+### Current Phase: Phase 2C Diagnosis Provider Boundary
+
+Phase 2C is a provider-boundary and model-ready context phase.
+
+#### Phase Goal
+
+Make the diagnosis provider boundary explicit and safe so the mock provider remains the default, model-ready context is deterministically redacted, and any future real LLM provider must be explicitly opted into without being required for build, test, or local diagnosis.
+
+#### Allowed Work
+
+- Refine the DiagnosisProvider interface and provider selection helpers.
+- Add deterministic model-ready context rendering after redaction.
+- Add disabled-by-default placeholder boundaries for future real providers.
+- Add CLI options that select only supported offline providers by default.
+- Add offline Vitest tests for provider selection, redaction, and unsupported provider errors.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md.
+- Run local validation commands.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not call OpenAI, Anthropic, Gemini, or any other LLM provider.
+- Do not require API keys for build, test, typecheck, lint, or local diagnosis.
+- Do not send logs, diffs, repository snippets, or secrets outside the local process.
+- Do not make network calls from agent-core.
+- Do not post pull request comments.
+- Do not generate or apply patches.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+
+#### Definition of Done
+
+- MockDiagnosisProvider remains the default provider for CLI analysis.
+- Provider selection is explicit and rejects unsupported providers with clear local errors.
+- Model-ready context rendering is deterministic and redacted.
+- Tests prove raw secrets do not appear in model-ready context text.
+- No real provider or API key is required to build, test, or run the local fixture command.
+- Documentation describes real LLM providers as future, opt-in work only.
+- Required validation commands pass.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- agent-core exposes an explicit provider factory with mock as the default and only available provider.
+- Unsupported provider names fail locally with clear Phase 2C errors.
+- The CLI accepts `--provider mock` and rejects unavailable providers without external calls.
+- agent-core can render deterministic model-ready context text from FailureContextPack.
+- Model-ready context rendering redacts logs, signals, diffs, workflow metadata, and repository snippets before provider use.
+- Offline tests prove raw fixture secrets do not appear in model-ready context output.
+- README.md, docs/architecture.md, and docs/mvp.md describe real LLM providers as future opt-in work only.
+
+Still not implemented:
+
+- No real OpenAI, Anthropic, Gemini, or other LLM provider.
+- No LLM SDK dependencies.
+- No API key requirement.
+- No provider network calls.
+- No PR comment posting.
+- No patch generation or patch application.
+
+Safety boundary:
+
+- Phase 2C remains diagnosis-only and human-in-the-loop.
+- MockDiagnosisProvider remains the default and only executable provider.
+- Model-ready context remains local and redacted.
+- Build, test, typecheck, lint, and fixture analysis require no LLM API key.
+
+### Completed Phase: Phase 2B Read-only Repository Context
 
 Phase 2B is a bounded local repository context phase.
 

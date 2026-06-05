@@ -39,6 +39,12 @@ To include bounded read-only snippets from a local checkout, pass an explicit re
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --repo-root . --format markdown
 ```
 
+The diagnosis provider defaults to `mock`. Other providers are intentionally unavailable in the current phase:
+
+```sh
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --provider mock --format markdown
+```
+
 ## Read-only GitHub Demo
 
 Phase 2A can read failed jobs from a workflow run, plus a pull request diff:
@@ -80,6 +86,7 @@ Included:
 - read-only GitHub ingestion CLI
 - bounded GitHub job metadata in context and reports
 - bounded local repository context around changed files
+- explicit mock-only diagnosis provider boundary
 - deterministic log parser
 - secret redaction
 - failure context builder

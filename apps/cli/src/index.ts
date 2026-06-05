@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { MockDiagnosisProvider } from "@ci-doctor/agent-core";
+import { createDiagnosisProvider } from "@ci-doctor/agent-core";
 import { buildFailureContextPack, buildRepositoryContext } from "@ci-doctor/context-builder";
 import {
   createGitHubClientFromEnv,
@@ -25,6 +25,7 @@ type AnalyzeOptions = {
   sourceContextMaxFiles?: string;
   sourceContextMaxFileChars?: string;
   sourceContextMaxTotalChars?: string;
+  provider?: string;
   format?: "markdown" | "json";
   json?: boolean;
 };
@@ -41,6 +42,7 @@ type AnalyzeGitHubOptions = {
   sourceContextMaxFiles?: string;
   sourceContextMaxFileChars?: string;
   sourceContextMaxTotalChars?: string;
+  provider?: string;
   format?: "markdown" | "json";
   json?: boolean;
 };
@@ -76,6 +78,7 @@ export function buildCliProgram(): Command {
     .option("--source-context-max-files <count>", "maximum changed files to read for source context")
     .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
     .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
+    .option("--provider <name>", "diagnosis provider to use: mock", "mock")
     .option("--format <format>", "output format: markdown or json", "markdown")
     .option("--json", "print JSON output")
     .action(async (options: AnalyzeOptions) => {
@@ -96,6 +99,7 @@ export function buildCliProgram(): Command {
     .option("--source-context-max-files <count>", "maximum changed files to read for source context")
     .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
     .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
+    .option("--provider <name>", "diagnosis provider to use: mock", "mock")
     .option("--format <format>", "output format: markdown or json", "markdown")
     .option("--json", "print JSON output")
     .action(async (options: AnalyzeGitHubOptions) => {
@@ -121,7 +125,7 @@ export async function runAnalyze(options: AnalyzeOptions): Promise<void> {
     source: "local-file"
   });
 
-  await printDiagnosis(context, format);
+  await printDiagnosis(context, format, options.provider);
 }
 
 export async function runAnalyzeGithub(
@@ -169,7 +173,7 @@ export async function runAnalyzeGithub(
     source: "github-actions"
   });
 
-  await printDiagnosis(context, format);
+  await printDiagnosis(context, format, options.provider);
 }
 
 type WorkflowRunJobSelection = {
@@ -260,8 +264,8 @@ function toWorkflowJobContext(job: GitHubWorkflowJob): WorkflowJobContext {
   };
 }
 
-async function printDiagnosis(context: FailureContextPack, format: OutputFormat): Promise<void> {
-  const report = await new MockDiagnosisProvider().diagnose(context);
+async function printDiagnosis(context: FailureContextPack, format: OutputFormat, providerName?: string): Promise<void> {
+  const report = await createDiagnosisProvider({ provider: providerName }).diagnose(context);
 
   if (format === "json") {
     process.stdout.write(`${JSON.stringify({ context, report }, null, 2)}\n`);

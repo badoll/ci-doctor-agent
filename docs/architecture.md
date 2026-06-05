@@ -16,7 +16,7 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements th
 
 ## Current Architecture
 
-Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B adds bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. The diagnosis provider is still a deterministic mock provider, not an LLM.
+Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B adds bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. Phase 2C makes the diagnosis provider boundary explicit: the mock provider is still the only available provider, and real LLM providers are future opt-in work only.
 
 The GitHub ingestion boundary is intentionally strict:
 
@@ -41,12 +41,19 @@ The repository context boundary is intentionally bounded:
 - `.git`, `node_modules`, `.pnpm`, `dist`, `build`, `coverage`, binary files, and paths outside the repository root are skipped.
 - Snippets are redacted before they are stored in context or rendered in markdown.
 
+The provider boundary is intentionally conservative:
+
+- `agent-core` exposes a `DiagnosisProvider` interface and a provider factory.
+- The provider factory defaults to `mock` and rejects unsupported providers locally.
+- `renderModelReadyContext` creates deterministic context text after redaction.
+- No real LLM SDKs, API keys, or network calls are required or used in Phase 2C.
+
 Package responsibilities are intentionally small:
 
 - `core`: shared domain types.
 - `log-parser`: redaction and failure signal extraction.
 - `context-builder`: deterministic context pack construction, including bounded workflow job metadata and read-only source snippets.
-- `agent-core`: provider interface and mock diagnosis provider.
+- `agent-core`: provider interface, mock diagnosis provider, provider selection boundary, and redacted model-ready context rendering.
 - `reporter`: markdown report rendering.
 - `patch-guard`: heuristic risk detection for unsafe diffs.
 - `github-client`: read-only GitHub REST abstraction, REST implementation, and fake client for tests.
