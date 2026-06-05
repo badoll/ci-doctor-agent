@@ -1,8 +1,8 @@
 # CI Doctor Agent
 
-CI Doctor Agent is a focused local tool for diagnosing failed GitHub Actions runs. It reads CI logs, pull request diffs, and nearby repository context, then produces a clear root-cause report that a developer can review.
+CI Doctor Agent is a focused tool for diagnosing failed GitHub Actions runs. It reads CI logs, pull request diffs, and nearby repository context, then produces a clear root-cause report that a developer can review.
 
-Phase 1 is an offline-first MVP. It analyzes local fixture logs and local fixture diffs only; it does not call GitHub, does not call an LLM provider, and does not modify repositories.
+Phase 1 is an offline-first MVP for local fixture logs and diffs. Phase 2A adds read-only GitHub ingestion for workflow logs and pull request diffs. The project still does not call an LLM provider, does not post pull request comments, and does not modify repositories.
 
 ## Why Diagnosis First
 
@@ -11,9 +11,11 @@ The first useful job is to explain why CI failed. CI Doctor Agent is intentional
 ## Safety Model
 
 - Secrets are redacted before context building, model-ready text, or report rendering.
-- Phase 1 makes no real GitHub API calls and requires no GitHub token.
-- Phase 1 makes no real OpenAI, Anthropic, Gemini, or other LLM calls.
-- Phase 1 never creates branches, commits, PR comments, or patches.
+- Local fixture analysis requires no GitHub token.
+- Phase 2A uses `GITHUB_TOKEN` only for read-only GitHub API ingestion.
+- Real GitHub network calls are isolated in `packages/github-client`.
+- The project makes no real OpenAI, Anthropic, Gemini, or other LLM calls.
+- The project never creates branches, commits, PR comments, workflow reruns, or patches.
 - The tool must not weaken CI to make a failure disappear.
 
 ## Local Demo
@@ -31,12 +33,44 @@ JSON output is also available:
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
 ```
 
-## Phase 1 Scope
+## Read-only GitHub Demo
+
+Phase 2A can read failed jobs from a workflow run, plus a pull request diff:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --format markdown
+```
+
+By default, `--run-id` lists workflow jobs and downloads only jobs with failed-style conclusions such as `failure`, `cancelled`, or `timed_out`. You can choose jobs explicitly by exact name:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --job-name "test (3.11)"
+```
+
+For broad debugging, you can include every job in the run:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --all-jobs
+```
+
+For a single job log:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --job-id 789 --pr 456 --format markdown
+```
+
+`GITHUB_TOKEN` must have read access to the repository, Actions jobs/logs, and pull request metadata. The command prints the diagnosis to stdout and exits non-zero for invalid arguments, missing tokens, missing selected jobs, or GitHub API read failures.
+
+Markdown and JSON output include bounded GitHub metadata when available: repository, workflow run id, pull request number, and selected workflow jobs. GitHub API errors include the requested resource, HTTP status, and response message so permission or selection problems are easier to fix.
+
+## Current Scope
 
 Included:
 
 - TypeScript pnpm workspace
-- offline CLI
+- offline local CLI
+- read-only GitHub ingestion CLI
+- bounded GitHub job metadata in context and reports
 - deterministic log parser
 - secret redaction
 - failure context builder
@@ -49,10 +83,12 @@ Fixture logs currently cover pytest, Vitest/Jest, TypeScript, ESLint, dependency
 
 Not included:
 
-- live workflow log fetching
 - live pull request comments
 - real LLM calls
 - automatic patch generation
+- automatic repository modification
+- automatic branch or commit creation
+- automatic workflow reruns
 - Docker sandboxing
 - MCP integrations
 - database storage
@@ -60,12 +96,11 @@ Not included:
 
 ## Future Roadmap
 
-- Fetch GitHub Actions logs from a pull request.
 - Build richer repository context around changed files.
 - Add a real diagnosis provider behind strict redaction.
 - Propose minimal patches only after human review.
 - Run patch guard and verification before any suggested change.
-- Post a pull request comment with the final diagnosis.
+- Post a pull request comment with the final diagnosis after an explicit future safety design.
 
 ## Future GitHub Action Usage
 
@@ -89,4 +124,4 @@ jobs:
           mode: diagnose
 ```
 
-This example is future-facing only. The Phase 1 implementation does not post comments or call GitHub APIs.
+This example is future-facing only. The current implementation does not post comments, rerun workflows, create branches, create commits, or modify remote repositories.

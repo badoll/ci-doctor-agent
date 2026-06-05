@@ -1,4 +1,4 @@
-import type { DiagnosisReport, FailureContextPack } from "@ci-doctor/core";
+import type { DiagnosisReport, FailureContextPack, WorkflowJobContext } from "@ci-doctor/core";
 import { redactSecrets } from "@ci-doctor/log-parser";
 
 export interface MarkdownReportOptions {
@@ -64,9 +64,43 @@ function renderContextSummary(context: FailureContextPack | undefined): string {
   const changedFileSummary =
     changedFiles.length > 0 ? changedFiles.slice(0, 6).join(", ") : "None detected";
   const extraCount = changedFiles.length > 6 ? `, +${changedFiles.length - 6} more` : "";
+  const jobSummary = renderWorkflowJobs(context.workflowJobs);
+  const metadata = [
+    `- Source: ${formatSource(context.source)}`,
+    context.repo ? `- Repository: ${context.repo}` : undefined,
+    context.runId ? `- Workflow Run: ${context.runId}` : undefined,
+    context.pr?.number ? `- Pull Request: #${context.pr.number}` : undefined,
+    jobSummary ? `- Jobs: ${jobSummary}` : undefined
+  ].filter(Boolean);
 
-  return `- Changed Files: ${changedFileSummary}${extraCount}
+  return `${metadata.join("\n")}${metadata.length > 0 ? "\n" : ""}- Changed Files: ${changedFileSummary}${extraCount}
 - Redactions Applied: ${context.redactionCount}`;
+}
+
+function formatSource(source: FailureContextPack["source"]): string {
+  if (source === "github-actions") {
+    return "GitHub Actions";
+  }
+  if (source === "local-fixture") {
+    return "Local Fixture";
+  }
+  return "Local File";
+}
+
+function renderWorkflowJobs(jobs: WorkflowJobContext[] | undefined): string | undefined {
+  if (!jobs || jobs.length === 0) {
+    return undefined;
+  }
+
+  const summary = jobs.slice(0, 4).map(formatWorkflowJob).join(", ");
+  const extraCount = jobs.length > 4 ? `, +${jobs.length - 4} more` : "";
+  return `${summary}${extraCount}`;
+}
+
+function formatWorkflowJob(job: WorkflowJobContext): string {
+  const label = job.workflowName && job.name ? `${job.workflowName} / ${job.name}` : job.name ?? `job ${job.id}`;
+  const state = job.conclusion ?? job.status;
+  return state ? `${label} (#${job.id}, ${state})` : `${label} (#${job.id})`;
 }
 
 function truncateExcerpt(excerpt: string, maxChars: number): string {

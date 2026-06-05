@@ -1,4 +1,4 @@
-import type { FailureContextPack, PullRequestContext } from "@ci-doctor/core";
+import type { FailureContextPack, PullRequestContext, WorkflowJobContext } from "@ci-doctor/core";
 import { parseLog, redactSecrets } from "@ci-doctor/log-parser";
 
 export interface BuildFailureContextInput {
@@ -10,6 +10,7 @@ export interface BuildFailureContextInput {
   prTitle?: string;
   baseRef?: string;
   headRef?: string;
+  workflowJobs?: WorkflowJobContext[];
   source?: FailureContextPack["source"];
   maxLogChars?: number;
   maxDiffChars?: number;
@@ -34,6 +35,7 @@ export function buildFailureContextPack(input: BuildFailureContextInput): Failur
     source: input.source ?? "local-file",
     repo: input.repo,
     runId: input.runId,
+    workflowJobs: input.workflowJobs?.map(copyWorkflowJobContext),
     pr,
     signals: parseLog(compactLogExcerpt),
     compactLogExcerpt,
@@ -42,6 +44,19 @@ export function buildFailureContextPack(input: BuildFailureContextInput): Failur
       maxLogChars,
       maxDiffChars
     }
+  };
+}
+
+function copyWorkflowJobContext(job: WorkflowJobContext): WorkflowJobContext {
+  return {
+    id: job.id,
+    name: job.name,
+    status: job.status,
+    conclusion: job.conclusion,
+    htmlUrl: job.htmlUrl,
+    workflowName: job.workflowName,
+    startedAt: job.startedAt,
+    completedAt: job.completedAt
   };
 }
 

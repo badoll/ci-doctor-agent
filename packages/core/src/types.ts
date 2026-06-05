@@ -44,10 +44,22 @@ export interface TokenBudget {
   maxDiffChars: number;
 }
 
+export interface WorkflowJobContext {
+  id: string;
+  name?: string;
+  status?: string;
+  conclusion?: string;
+  htmlUrl?: string;
+  workflowName?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
 export interface FailureContextPack {
   source: "local-fixture" | "local-file" | "github-actions";
   repo?: string;
   runId?: string;
+  workflowJobs?: WorkflowJobContext[];
   pr?: PullRequestContext;
   signals: LogSignal[];
   compactLogExcerpt: string;

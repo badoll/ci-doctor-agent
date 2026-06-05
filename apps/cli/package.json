@@ -20,6 +20,7 @@
   "dependencies": {
     "@ci-doctor/agent-core": "workspace:*",
     "@ci-doctor/context-builder": "workspace:*",
+    "@ci-doctor/github-client": "workspace:*",
     "@ci-doctor/reporter": "workspace:*",
     "commander": "^12.1.0"
   }

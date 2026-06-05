@@ -1,8 +1,9 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeGitHubClient, githubFixtureKey } from "@ci-doctor/github-client";
 import { describe, expect, it } from "vitest";
-import { runAnalyze } from "./index.js";
+import { runAnalyze, runAnalyzeGithub } from "./index.js";
 
 describe("CLI analyze", () => {
   it("prints a markdown report for local files", async () => {
@@ -52,6 +53,217 @@ tests/test_auth.py:42: AssertionError`
     expect(output).toContain("Changed Files: src/auth/service.py, tests/test_auth.py");
     expect(output).toContain(evidenceTitle);
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+  });
+
+  it("prints a markdown report from a fake read-only GitHub client", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 100, runId: 123, name: "build", status: "completed", conclusion: "success" },
+          { id: 101, runId: 123, name: "test", status: "completed", conclusion: "failure" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 101)]: `________________ test_login ________________
+> assert response.status_code == 401
+E AssertionError: assert 200 == 401
+tests/test_auth.py:42: AssertionError
+token=raw-secret-value`
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: `diff --git a/tests/test_auth.py b/tests/test_auth.py
+--- a/tests/test_auth.py
++++ b/tests/test_auth.py
+@@ -1 +1 @@
+-old
++new`
+      }
+    });
+
+    const output = await captureStdout(() =>
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          pr: "456",
+          format: "markdown"
+        },
+        client
+      )
+    );
+
+    expect(output).toContain("# CI Doctor Report");
+    expect(output).toContain("Failure Kind: Test");
+    expect(output).toContain("Source: GitHub Actions");
+    expect(output).toContain("Repository: octo-org/octo-repo");
+    expect(output).toContain("Workflow Run: 123");
+    expect(output).toContain("Pull Request: #456");
+    expect(output).toContain("Jobs: test (#101, failure)");
+    expect(output).toContain("Changed Files: tests/test_auth.py");
+    expect(output).not.toContain("build (#100");
+    expect(output).not.toContain("raw-secret-value");
+  });
+
+  it("can select a workflow job by name from a fake GitHub client", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 100, runId: 123, name: "test", status: "completed", conclusion: "success" },
+          { id: 101, runId: 123, name: "lint", status: "completed", conclusion: "success" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 101)]: `/home/runner/work/app/src/auth.ts
+  42:8  error  'user' is assigned a value but never used  no-unused-vars`
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: `diff --git a/src/auth.ts b/src/auth.ts
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1 +1 @@
+-old
++new`
+      }
+    });
+
+    const output = await captureStdout(() =>
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          jobName: ["lint"],
+          pr: "456",
+          format: "markdown"
+        },
+        client
+      )
+    );
+
+    expect(output).toContain("Failure Kind: Lint");
+    expect(output).toContain("ESLint error");
+    expect(output).toContain("Jobs: lint (#101, success)");
+    expect(output).toContain("Changed Files: src/auth.ts");
+  });
+
+  it("can explicitly include all workflow jobs from a fake GitHub client", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 100, runId: 123, name: "build", status: "completed", conclusion: "success" },
+          { id: 101, runId: 123, name: "lint", status: "completed", conclusion: "failure" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 100)]: "Build finished successfully.",
+        [githubFixtureKey(repository, 101)]: `/home/runner/work/app/src/auth.ts
+  42:8  error  'user' is assigned a value but never used  no-unused-vars`
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: `diff --git a/src/auth.ts b/src/auth.ts
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1 +1 @@
+-old
++new`
+      }
+    });
+
+    const output = await captureStdout(() =>
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          allJobs: true,
+          pr: "456",
+          format: "markdown"
+        },
+        client
+      )
+    );
+
+    expect(output).toContain("Failure Kind: Lint");
+    expect(output).toContain("Jobs: build (#100, success), lint (#101, failure)");
+  });
+
+  it("records job id metadata for a direct workflow job log", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 777)]: "FAILED tests/test_auth.py::test_login - AssertionError"
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/tests/test_auth.py b/tests/test_auth.py\n+new"
+      }
+    });
+
+    const output = await captureStdout(() =>
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          jobId: "777",
+          pr: "456",
+          json: true
+        },
+        client
+      )
+    );
+    const parsed = JSON.parse(output) as { context: { workflowJobs?: Array<{ id: string }> } };
+
+    expect(parsed.context.workflowJobs).toEqual([{ id: "777" }]);
+  });
+
+  it("rejects missing named workflow jobs with a clear message", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 100, runId: 123, name: "test", status: "completed", conclusion: "failure" }
+        ]
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/a.py b/a.py\n+new"
+      }
+    });
+
+    await expect(
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          jobName: ["lint"],
+          pr: "456"
+        },
+        client
+      )
+    ).rejects.toThrow("Workflow run 123 did not include job name(s): lint.");
+  });
+
+  it("rejects default run analysis when no failed jobs are available", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 100, runId: 123, name: "build", status: "completed", conclusion: "success" }
+        ]
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/a.py b/a.py\n+new"
+      }
+    });
+
+    await expect(
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          pr: "456"
+        },
+        client
+      )
+    ).rejects.toThrow("No failed workflow jobs found for run 123.");
   });
 });
 

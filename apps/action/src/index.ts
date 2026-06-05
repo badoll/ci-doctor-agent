@@ -1,3 +1,3 @@
 export function describePhaseOneActionPlaceholder(): string {
-  return "GitHub Action integration is planned for a later phase. Phase 1 runs offline on local fixtures only.";
+  return "GitHub Action integration is planned for a later phase. Current CLI support is local analysis plus read-only GitHub ingestion only.";
 }

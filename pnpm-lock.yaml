@@ -28,6 +28,9 @@ importers:
       '@ci-doctor/context-builder':
         specifier: workspace:*
         version: link:../../packages/context-builder
+      '@ci-doctor/github-client':
+        specifier: workspace:*
+        version: link:../../packages/github-client
       '@ci-doctor/reporter':
         specifier: workspace:*
         version: link:../../packages/reporter

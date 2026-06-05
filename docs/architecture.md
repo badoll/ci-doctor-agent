@@ -1,12 +1,12 @@
 # Architecture
 
-CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements only the local, deterministic parts, while preserving a simple path toward a future GitHub Action.
+CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements the local, deterministic parts. Phase 2A adds read-only GitHub ingestion while keeping the same safety model: diagnose only, redact secrets, and never modify repositories.
 
 ## Future State Machine
 
-1. `CollectFailure`: gather failed workflow logs, pull request metadata, and diff content.
+1. `CollectFailure`: gather failed workflow logs, workflow job metadata, pull request metadata, and diff content.
 2. `ExtractSignal`: strip ANSI output, redact secrets, and identify structured failure signals.
-3. `BuildContext`: assemble a bounded Failure Context Pack from logs, diffs, and repository hints.
+3. `BuildContext`: assemble a bounded Failure Context Pack from logs, diffs, workflow job metadata, and repository hints.
 4. `Diagnose`: produce a root-cause report from the context pack.
 5. `DecideFixability`: decide whether a failure is appropriate for a patch proposal.
 6. `GeneratePatch`: create a minimal candidate patch when allowed.
@@ -14,18 +14,32 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements on
 8. `Verify`: run relevant local or CI checks against the candidate patch.
 9. `Report`: provide a human-readable diagnosis and any safe next steps.
 
-## Phase 1 Architecture
+## Current Architecture
 
-Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. The diagnosis provider is a deterministic mock provider, not an LLM. The GitHub client and GitHub Action app are placeholders only.
+Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. The diagnosis provider is still a deterministic mock provider, not an LLM.
+
+The GitHub ingestion boundary is intentionally strict:
+
+- `packages/github-client` is the only package that performs real GitHub network calls.
+- `apps/cli` calls the GitHub client abstraction, then reuses the existing context builder and reporter.
+- `analyze-github --run-id` lists workflow jobs first and downloads only failed-style job logs by default.
+- Users can override job selection with repeatable `--job-name` or broad `--all-jobs`.
+- Selected workflow job metadata is copied into the Failure Context Pack and rendered as a bounded report summary.
+- GitHub API errors include the resource label, status, response message, and a permissions hint without exposing request tokens.
+- Tests use fake clients or injected fetch implementations and do not require network access.
+- `GITHUB_TOKEN` is required only for the real `analyze-github` command path.
+- Reports and context packs still pass through redaction before rendering.
+
+Phase 2A does not post pull request comments, rerun workflows, create branches, create commits, generate patches, or modify local or remote repositories.
 
 Package responsibilities are intentionally small:
 
 - `core`: shared domain types.
 - `log-parser`: redaction and failure signal extraction.
-- `context-builder`: deterministic context pack construction.
+- `context-builder`: deterministic context pack construction, including bounded workflow job metadata.
 - `agent-core`: provider interface and mock diagnosis provider.
 - `reporter`: markdown report rendering.
 - `patch-guard`: heuristic risk detection for unsafe diffs.
-- `github-client`: future interface placeholder.
-- `apps/cli`: offline local command-line workflow.
+- `github-client`: read-only GitHub REST abstraction, REST implementation, and fake client for tests.
+- `apps/cli`: local file workflow and read-only GitHub ingestion workflow.
 - `apps/action`: future GitHub Action placeholder.

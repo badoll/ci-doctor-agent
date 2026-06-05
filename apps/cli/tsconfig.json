@@ -10,6 +10,7 @@
     { "path": "../../packages/log-parser" },
     { "path": "../../packages/context-builder" },
     { "path": "../../packages/agent-core" },
+    { "path": "../../packages/github-client" },
     { "path": "../../packages/reporter" }
   ],
   "include": ["src/**/*.ts"]

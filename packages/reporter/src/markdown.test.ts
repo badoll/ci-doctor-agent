@@ -64,4 +64,48 @@ describe("markdown reporter", () => {
     expect(markdown).toContain("Changed Files: packages/api/package.json, pnpm-lock.yaml");
     expect(markdown).toContain("Redactions Applied: 2");
   });
+
+  it("includes bounded GitHub job metadata when provided", () => {
+    const report: DiagnosisReport = {
+      failureKind: "test",
+      confidence: 0.9,
+      rootCause: "A GitHub Actions test job failed.",
+      evidence: [],
+      suggestedFix: "Inspect the failing job.",
+      autoFixEligibility: "not_eligible",
+      riskLevel: "low"
+    };
+    const context: FailureContextPack = {
+      source: "github-actions",
+      repo: "octo-org/octo-repo",
+      runId: "123",
+      workflowJobs: [
+        {
+          id: "101",
+          name: "test",
+          status: "completed",
+          conclusion: "failure",
+          workflowName: "CI"
+        }
+      ],
+      pr: {
+        number: 456,
+        changedFiles: ["tests/test_auth.py"]
+      },
+      signals: [],
+      compactLogExcerpt: "",
+      redactionCount: 0,
+      tokenBudget: {
+        maxLogChars: 20000,
+        maxDiffChars: 12000
+      }
+    };
+
+    const markdown = renderMarkdownReport(report, { context });
+    expect(markdown).toContain("Source: GitHub Actions");
+    expect(markdown).toContain("Repository: octo-org/octo-repo");
+    expect(markdown).toContain("Workflow Run: 123");
+    expect(markdown).toContain("Pull Request: #456");
+    expect(markdown).toContain("Jobs: CI / test (#101, failure)");
+  });
 });

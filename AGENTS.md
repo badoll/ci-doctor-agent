@@ -18,6 +18,86 @@ The target user is a backend developer or engineering team using GitHub Actions 
 
 The project should be useful for real development teams, not just a demo chatbot.
 
+## Goal Mode Phase Ledger
+
+This repository is being advanced in goal mode. Each phase must stay diagnosis-first, human-in-the-loop, and safe-by-default. The local fixture command must remain usable throughout:
+
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+### Current Phase: Phase 2A Completion
+
+Phase 2A is a read-only GitHub ingestion completion phase.
+
+#### Phase Goal
+
+Finish the existing Phase 2A work so GitHub workflow job metadata is carried into context and reports, GitHub API failures are easier to understand, job selection behavior is covered by deterministic tests, and documentation accurately describes the read-only safety boundary.
+
+#### Allowed Work
+
+- Read local files, fixture logs, fixture diffs, and existing repository code.
+- Extend TypeScript domain types for bounded GitHub job metadata.
+- Improve the read-only GitHub client and CLI error surfaces.
+- Add or update offline Vitest tests using fake clients or injected fetch implementations.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md.
+- Run local validation commands.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not post pull request comments.
+- Do not rerun workflows.
+- Do not create branches, push, open pull requests, or modify remote repositories.
+- Do not call LLM providers.
+- Do not send secrets outside the local process.
+- Do not generate or apply code patches as product output.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+- Do not perform real GitHub network calls during tests.
+
+#### Definition of Done
+
+- GitHub job metadata appears in FailureContextPack for read-only GitHub analysis.
+- Markdown reports show bounded GitHub job metadata when available.
+- GitHub API errors include the target resource, status, and useful response details without exposing tokens.
+- Job selection has offline tests for default failed-job selection, explicit job-name selection, all-jobs selection, and invalid selections.
+- README.md, docs/architecture.md, and docs/mvp.md describe Phase 2A accurately.
+- Safety boundaries remain diagnosis-only and read-only.
+- Required validation commands pass.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- Read-only GitHub analysis now carries selected workflow job metadata into FailureContextPack.
+- Markdown reports render bounded GitHub source, repository, workflow run, pull request, and selected job metadata.
+- Direct job-id analysis records the selected job id in context.
+- GitHub API errors include the resource label, HTTP status, response message, and permissions hint without exposing request tokens.
+- Job selection tests cover default failed-job selection, explicit job-name selection, explicit all-jobs selection, direct job-id metadata, missing named jobs, and runs with no failed jobs.
+- README.md, docs/architecture.md, and docs/mvp.md describe the Phase 2A read-only boundary.
+
+Still not implemented:
+
+- No PR comment posting.
+- No workflow reruns.
+- No real LLM provider calls.
+- No patch generation or patch application.
+- No branch, commit, push, or pull request automation as product behavior.
+- No GitHub Action runtime behavior beyond the placeholder app package.
+
+Safety boundary:
+
+- Phase 2A remains diagnosis-only and read-only.
+- Tests remain offline and deterministic through fake clients or injected fetch implementations.
+- Secrets are still redacted before context construction and report rendering.
+- Real GitHub network calls remain isolated in packages/github-client and require explicit `GITHUB_TOKEN` use by the operator.
+
 ## Current Phase
 
 We are building Phase 1 only.

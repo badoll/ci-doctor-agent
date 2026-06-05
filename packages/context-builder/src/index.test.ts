@@ -41,4 +41,34 @@ index 123..456 100644
     expect(context.compactLogExcerpt.length).toBeLessThanOrEqual(120);
     expect(context.tokenBudget.maxLogChars).toBe(120);
   });
+
+  it("carries bounded workflow job metadata into GitHub context", () => {
+    const context = buildFailureContextPack({
+      rawLog: "FAILED tests/test_auth.py::test_login - AssertionError",
+      source: "github-actions",
+      repo: "octo-org/octo-repo",
+      runId: "123",
+      workflowJobs: [
+        {
+          id: "101",
+          name: "test",
+          status: "completed",
+          conclusion: "failure",
+          workflowName: "CI",
+          htmlUrl: "https://github.com/octo-org/octo-repo/actions/runs/123/job/101"
+        }
+      ]
+    });
+
+    expect(context.workflowJobs).toEqual([
+      {
+        id: "101",
+        name: "test",
+        status: "completed",
+        conclusion: "failure",
+        workflowName: "CI",
+        htmlUrl: "https://github.com/octo-org/octo-repo/actions/runs/123/job/101"
+      }
+    ]);
+  });
 });
