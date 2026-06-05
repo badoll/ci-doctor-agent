@@ -1,0 +1,11 @@
+Run pnpm lint
+
+> api@0.1.0 lint /home/runner/work/api/api
+> eslint src --max-warnings=0
+
+/home/runner/work/api/api/src/auth/controller.ts
+  12:7  error  'session' is assigned a value but never used  @typescript-eslint/no-unused-vars
+  28:1  error  Promise returned in function argument where a void return was expected  @typescript-eslint/no-misused-promises
+
+✖ 2 problems (2 errors, 0 warnings)
+##[error]Process completed with exit code 1.

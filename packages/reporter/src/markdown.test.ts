@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { DiagnosisReport, FailureContextPack } from "@ci-doctor/core";
+import { renderMarkdownReport } from "./markdown.js";
+
+describe("markdown reporter", () => {
+  it("renders required sections and redacts secrets", () => {
+    const report: DiagnosisReport = {
+      failureKind: "test",
+      confidence: 0.9,
+      rootCause: "A test failed with token=raw-secret-value",
+      evidence: [
+        {
+          title: "pytest failure",
+          message: "Assertion failed",
+          file: "tests/test_auth.py",
+          line: 42,
+          excerpt: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890",
+          confidence: 0.9
+        }
+      ],
+      suggestedFix: "Fix the auth branch.",
+      autoFixEligibility: "not_eligible",
+      riskLevel: "low"
+    };
+
+    const markdown = renderMarkdownReport(report);
+    expect(markdown).toContain("# CI Doctor Report");
+    expect(markdown).toContain("## Summary");
+    expect(markdown).toContain("## Root Cause");
+    expect(markdown).toContain("## Evidence");
+    expect(markdown).toContain("## Suggested Fix");
+    expect(markdown).toContain("## Auto-fix Eligibility");
+    expect(markdown).toContain("## Risk");
+    expect(markdown).not.toContain("raw-secret-value");
+    expect(markdown).not.toContain("abcdefghijklmnopqrstuvwxyz1234567890");
+  });
+
+  it("includes local context summary when provided", () => {
+    const report: DiagnosisReport = {
+      failureKind: "dependency",
+      confidence: 0.8,
+      rootCause: "CI could not resolve a dependency.",
+      evidence: [],
+      suggestedFix: "Check the lockfile.",
+      autoFixEligibility: "not_eligible",
+      riskLevel: "medium"
+    };
+    const context: FailureContextPack = {
+      source: "local-file",
+      pr: {
+        changedFiles: ["packages/api/package.json", "pnpm-lock.yaml"]
+      },
+      signals: [],
+      compactLogExcerpt: "",
+      redactionCount: 2,
+      tokenBudget: {
+        maxLogChars: 20000,
+        maxDiffChars: 12000
+      }
+    };
+
+    const markdown = renderMarkdownReport(report, { context });
+    expect(markdown).toContain("Failure Kind: Dependency");
+    expect(markdown).toContain("Changed Files: packages/api/package.json, pnpm-lock.yaml");
+    expect(markdown).toContain("Redactions Applied: 2");
+  });
+});

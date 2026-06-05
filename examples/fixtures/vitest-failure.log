@@ -1,0 +1,21 @@
+Run pnpm test
+
+> shop-web@0.1.0 test /home/runner/work/shop-web/shop-web
+> vitest run
+
+ ❯ src/auth/session.test.ts (3 tests | 1 failed) 24ms
+   ✓ creates an anonymous session
+   × rejects expired refresh token 8ms
+     → expected 200 to be 401
+
+ FAIL  src/auth/session.test.ts > rejects expired refresh token
+AssertionError: expected 200 to be 401
+ ❯ src/auth/session.test.ts:18:31
+     16|   const response = await refreshSession(expiredToken)
+     17|
+     18|   expect(response.status).toBe(401)
+       |                               ^
+     19| })
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)

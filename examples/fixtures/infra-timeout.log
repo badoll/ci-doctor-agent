@@ -1,0 +1,12 @@
+Run pnpm test
+
+> api@0.1.0 test /home/runner/work/api/api
+> vitest run --runInBand
+
+ RUN  v2.1.9 /home/runner/work/api/api
+ ✓ tests/auth.test.ts (18 tests) 1.2s
+ ✓ tests/billing.test.ts (24 tests) 2.1s
+
+The operation was canceled.
+The job running on runner GitHub Actions 54 exceeded the maximum execution time of 360 minutes.
+##[error]The operation was canceled.

@@ -1,0 +1,30 @@
+Run pytest -q
+============================= test session starts ==============================
+platform linux -- Python 3.11.8, pytest-8.2.2
+rootdir: /home/runner/work/shop-api/shop-api
+collected 28 items
+
+tests/test_auth.py ..F                                                   [ 10%]
+
+=================================== FAILURES ===================================
+________________________ test_login_rejects_bad_password ________________________
+
+client = <starlette.testclient.TestClient object at 0x7f98c0f0>
+
+    def test_login_rejects_bad_password(client):
+        response = client.post(
+            "/login",
+            json={"email": "dev@example.com", "password": "wrong-password"},
+        )
+>       assert response.status_code == 401
+E       AssertionError: assert 200 == 401
+E        +  where 200 = <Response [200 OK]>.status_code
+
+tests/test_auth.py:42: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG auth token=super-secret-fixture-token
+DEBUG Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890
+=========================== short test summary info ============================
+FAILED tests/test_auth.py::test_login_rejects_bad_password - AssertionError: assert 200 == 401
+========================= 1 failed, 27 passed in 2.31s =========================
+##[error]Process completed with exit code 1.

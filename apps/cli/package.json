@@ -1,0 +1,26 @@
+{
+  "name": "@ci-doctor/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "ci-doctor": "./dist/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@ci-doctor/agent-core": "workspace:*",
+    "@ci-doctor/context-builder": "workspace:*",
+    "@ci-doctor/reporter": "workspace:*",
+    "commander": "^12.1.0"
+  }
+}

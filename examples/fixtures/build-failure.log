@@ -1,0 +1,17 @@
+Run pnpm build
+
+> web@0.1.0 build /home/runner/work/web/web
+> vite build
+
+vite v5.4.11 building for production...
+transforming...
+✓ 42 modules transformed.
+error during build:
+src/routes/admin.ts:4:10: "loadAdminSession" is not exported by "src/auth/session.ts", imported by "src/routes/admin.ts".
+file: /home/runner/work/web/web/src/routes/admin.ts:4:10
+2: import { json } from "@remix-run/node"
+3: import { requireUser } from "../auth/session"
+4: import { loadAdminSession } from "../auth/session"
+             ^
+
+##[error]Process completed with exit code 1.

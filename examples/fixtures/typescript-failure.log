@@ -1,0 +1,10 @@
+Run pnpm typecheck
+
+> api@0.1.0 typecheck /home/runner/work/api/api
+> tsc --noEmit
+
+src/auth/service.ts(57,14): error TS2322: Type 'User | null' is not assignable to type 'User'.
+  Type 'null' is not assignable to type 'User'.
+src/auth/service.ts(73,21): error TS2339: Property 'lastLoginAt' does not exist on type 'Session'.
+
+##[error]Process completed with exit code 2.

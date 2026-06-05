@@ -1,0 +1,518 @@
+# AGENTS.md
+
+## Project Name
+
+ci-doctor-agent
+
+## Project Mission
+
+CI Doctor Agent is a focused AI agent for diagnosing failed GitHub Actions runs.
+
+It is not a generic AI agent framework. It is a practical developer workflow tool that reads failed CI logs, pull request diffs, and relevant repository context, then produces a clear root-cause report.
+
+Future versions may propose minimal patches, but the default product philosophy is diagnosis-first, human-in-the-loop, and safe-by-default.
+
+## Target User
+
+The target user is a backend developer or engineering team using GitHub Actions who wants to reduce the time spent debugging failed CI runs on pull requests.
+
+The project should be useful for real development teams, not just a demo chatbot.
+
+## Current Phase
+
+We are building Phase 1 only.
+
+Phase 1 is an offline-first, locally testable MVP.
+
+Phase 1 must work without:
+
+- real GitHub API calls
+- real LLM API calls
+- GitHub tokens
+- OpenAI or Anthropic API keys
+- Docker sandbox execution
+- MCP integrations
+- posting pull request comments
+- creating branches
+- creating commits
+- modifying remote repositories
+
+Phase 1 should analyze local fixture logs and local fixture diffs.
+
+## Phase 1 Goal
+
+A user should be able to run:
+
+pnpm install
+pnpm build
+pnpm test
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+The CLI should print a markdown CI Doctor Report to stdout.
+
+## Product Principles
+
+1. Diagnosis-first.
+2. Human-in-the-loop by default.
+3. Never auto-merge code.
+4. Never weaken CI to make CI pass.
+5. Never send secrets to an LLM provider.
+6. Always redact secrets before context building, model calls, or report rendering.
+7. Prefer deterministic, testable logic before agentic behavior.
+8. Keep the MVP small and understandable.
+9. Build a real engineering tool, not a generic wrapper around an LLM API.
+10. Do not overbuild the architecture in Phase 1.
+
+## Non-goals for Phase 1
+
+Do not implement these in Phase 1:
+
+- live GitHub workflow log fetching
+- live GitHub pull request comments
+- real OpenAI, Anthropic, Gemini, or other LLM calls
+- automatic patch generation
+- Docker sandbox verification
+- MCP servers or MCP clients
+- database storage
+- background workers
+- web dashboard
+- Slack, Jira, Sentry, or Grafana integrations
+- autonomous repository modification
+
+Placeholders or interfaces are acceptable if they keep the architecture clear.
+
+## Recommended Tech Stack
+
+Use:
+
+- TypeScript
+- Node.js 20+
+- pnpm workspaces
+- Vitest
+- tsup or tsc
+- commander or yargs for CLI parsing
+- zod only if useful for validation
+
+Avoid heavy agent frameworks in Phase 1.
+
+## Expected Repository Structure
+
+Create a structure similar to this:
+
+ci-doctor-agent/
+  apps/
+    cli/
+      src/
+        index.ts
+    action/
+      src/
+        index.ts
+  packages/
+    core/
+      src/
+        types.ts
+        index.ts
+    log-parser/
+      src/
+        index.ts
+        redact.ts
+    context-builder/
+      src/
+        index.ts
+    agent-core/
+      src/
+        index.ts
+        providers/
+          mock-provider.ts
+    reporter/
+      src/
+        markdown.ts
+    patch-guard/
+      src/
+        index.ts
+    github-client/
+      src/
+        index.ts
+  examples/
+    fixtures/
+      pytest-failure.log
+      vitest-failure.log
+      typescript-failure.log
+      eslint-failure.log
+      pr-auth.diff
+      unsafe-skip-test.diff
+      unsafe-ci-bypass.diff
+  docs/
+    architecture.md
+    mvp.md
+  package.json
+  pnpm-workspace.yaml
+  tsconfig.base.json
+  README.md
+  AGENTS.md
+
+If needed, simplify internal structure to keep Phase 1 working, but keep package responsibilities clear.
+
+## Required Packages and Responsibilities
+
+### packages/core
+
+Defines shared domain types.
+
+At minimum, define:
+
+- FailureKind
+- LogSignal
+- RedactionResult
+- PullRequestContext
+- FailureContextPack
+- DiagnosisEvidence
+- DiagnosisReport
+- PatchGuardFinding
+
+FailureKind should include:
+
+- test
+- lint
+- typecheck
+- build
+- dependency
+- infra
+- unknown
+
+LogSignal should include:
+
+- kind
+- title
+- message
+- command, optional
+- file, optional
+- line, optional
+- testName, optional
+- rawExcerpt
+- confidence
+
+FailureContextPack should include:
+
+- source
+- repo, optional
+- runId, optional
+- pr, optional
+- signals
+- compactLogExcerpt
+- redactionCount
+- tokenBudget
+
+DiagnosisReport should include:
+
+- failureKind
+- confidence
+- rootCause
+- evidence
+- suggestedFix
+- autoFixEligibility
+- riskLevel
+
+PatchGuardFinding should include:
+
+- ruleId
+- severity
+- message
+- file, optional
+- line, optional
+- excerpt, optional
+
+### packages/log-parser
+
+Responsible for:
+
+- stripping ANSI color codes
+- detecting GitHub Actions error annotations
+- extracting failure signals from logs
+- redacting secrets
+
+The log parser should recognize:
+
+- GitHub Actions ::error file=...,line=...::...
+- GitHub Actions ##[error]...
+- pytest assertion failures
+- Python tracebacks
+- Vitest or Jest test failures
+- TypeScript TSxxxx compiler errors
+- ESLint errors
+- module not found errors
+- import errors
+- dependency errors
+- unknown fallback
+
+Unknown logs must not throw. Return an unknown LogSignal instead.
+
+### packages/log-parser secret redaction
+
+Implement secret redaction in packages/log-parser/src/redact.ts.
+
+Redact at least:
+
+- GitHub classic tokens such as ghp_...
+- GitHub fine-grained tokens such as github_pat_...
+- OpenAI keys such as sk-...
+- AWS access keys such as AKIA...
+- Bearer tokens
+- password=...
+- token=...
+- api_key=...
+- .env-style secret assignments
+
+Use replacement strings such as:
+
+- [REDACTED:github-token]
+- [REDACTED:openai-key]
+- [REDACTED:aws-key]
+- [REDACTED:bearer-token]
+- [REDACTED:secret-assignment]
+
+Tests must prove that raw secrets do not appear in:
+
+- FailureContextPack.compactLogExcerpt
+- markdown reports
+- model-ready context text, if implemented
+
+### packages/context-builder
+
+Responsible for building a Failure Context Pack.
+
+Input:
+
+- raw log text
+- optional pull request diff
+- optional metadata such as repo, runId, pull request number
+
+Requirements:
+
+1. Always run redaction first.
+2. Use the log parser to extract LogSignal objects.
+3. Parse changed files from unified diff.
+4. Truncate logs and diffs using explicit budgets.
+5. Return deterministic output.
+
+Default budgets:
+
+- maxLogChars = 20000
+- maxDiffChars = 12000
+
+### packages/agent-core
+
+Define a DiagnosisProvider interface.
+
+The interface should support:
+
+diagnose(context: FailureContextPack): Promise<DiagnosisReport>
+
+Implement MockDiagnosisProvider.
+
+MockDiagnosisProvider must not call a real LLM. It should produce deterministic diagnosis reports based on the top LogSignal.
+
+Do not require API keys in Phase 1.
+
+### packages/reporter
+
+Responsible for rendering markdown output suitable for a pull request comment.
+
+The report should include:
+
+- CI Doctor Report title
+- Root Cause
+- Evidence
+- Suggested Fix
+- Auto-fix Eligibility
+- Risk
+
+The reporter must not include unredacted secrets.
+
+### packages/patch-guard
+
+Implement:
+
+analyzePatch(diff: string): PatchGuardFinding[]
+
+Detect risky changes such as:
+
+1. adding .skip
+2. adding test.skip
+3. adding it.skip
+4. adding describe.skip
+5. adding pytest.mark.skip
+6. adding @Disabled in Java or Kotlin tests
+7. adding continue-on-error: true in GitHub Actions
+8. adding || true to test, lint, build, or typecheck commands
+9. deleting test files
+10. removing GitHub Actions test, lint, or typecheck steps
+11. lowering obvious coverage thresholds
+
+The first implementation can be heuristic and line-based, but it must be covered by tests.
+
+### packages/github-client
+
+Phase 1 only needs a placeholder or interface.
+
+Do not call the real GitHub API in Phase 1.
+
+### apps/cli
+
+Implement the CLI.
+
+Required command:
+
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+Also support:
+
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+
+CLI behavior:
+
+1. Read local log file.
+2. Read local diff file.
+3. Build Failure Context Pack.
+4. Use MockDiagnosisProvider by default.
+5. Print markdown or JSON.
+6. Exit 0 for successful diagnosis.
+7. Exit non-zero only for invalid arguments or unreadable files.
+
+### apps/action
+
+Phase 1 only needs a placeholder or minimal structure.
+
+Do not implement real GitHub Action posting in Phase 1.
+
+## Fixtures
+
+Create realistic fixtures in examples/fixtures.
+
+Required files:
+
+- pytest-failure.log
+- vitest-failure.log
+- typescript-failure.log
+- eslint-failure.log
+- pr-auth.diff
+- unsafe-skip-test.diff
+- unsafe-ci-bypass.diff
+
+Fixtures should be realistic enough to support tests.
+
+## Tests
+
+Use Vitest.
+
+Add tests for:
+
+1. ANSI color code stripping.
+2. secret redaction.
+3. pytest failure extraction.
+4. Vitest or Jest failure extraction.
+5. TypeScript error extraction.
+6. ESLint error extraction.
+7. changed-file parsing from unified diff.
+8. context truncation.
+9. markdown report rendering.
+10. patch guard blocker detection.
+11. CLI fixture smoke test if practical.
+
+All tests must be offline and deterministic.
+
+No tests should require:
+
+- network access
+- GitHub token
+- LLM API key
+
+## Root Commands
+
+The repository should support:
+
+pnpm install
+pnpm build
+pnpm test
+pnpm lint
+pnpm typecheck
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+If lint setup takes too much time, at minimum ensure these work:
+
+pnpm build
+pnpm test
+pnpm typecheck
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+## Documentation Requirements
+
+Create:
+
+- README.md
+- docs/architecture.md
+- docs/mvp.md
+
+README.md should explain:
+
+- what CI Doctor Agent does
+- why the project is diagnosis-first
+- the safety model
+- how to run the local demo
+- what is included in Phase 1
+- future roadmap
+- future GitHub Action usage, clearly marked as planned or future
+
+docs/architecture.md should explain the future state machine:
+
+1. CollectFailure
+2. ExtractSignal
+3. BuildContext
+4. Diagnose
+5. DecideFixability
+6. GeneratePatch
+7. GuardPatch
+8. Verify
+9. Report
+
+docs/mvp.md should explain why Phase 1 is offline-first and why it avoids real LLM or GitHub calls.
+
+## Definition of Done for Phase 1
+
+Phase 1 is done when:
+
+1. pnpm install succeeds.
+2. pnpm build succeeds.
+3. pnpm test succeeds.
+4. pnpm typecheck succeeds.
+5. The CLI analyzes the pytest fixture and prints a markdown report.
+6. No GitHub token is required.
+7. No LLM API key is required.
+8. No network access is required for tests.
+9. README documents the project clearly.
+10. docs/architecture.md documents the future state machine.
+11. Patch Guard detects at least five unsafe patch patterns.
+12. The implementation is small enough to understand in one sitting.
+
+## Engineering Style
+
+Prefer:
+
+- small pure functions
+- explicit TypeScript types
+- deterministic behavior
+- simple package boundaries
+- clear error messages
+- offline tests
+- readable code
+
+Avoid:
+
+- heavy frameworks
+- premature abstraction
+- databases in Phase 1
+- Docker sandbox in Phase 1
+- MCP in Phase 1
+- real network calls in tests
+- automatic code repair in Phase 1
+- any code that weakens CI

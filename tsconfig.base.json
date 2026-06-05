@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "composite": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@ci-doctor/core": ["packages/core/src/index.ts"],
+      "@ci-doctor/log-parser": ["packages/log-parser/src/index.ts"],
+      "@ci-doctor/context-builder": ["packages/context-builder/src/index.ts"],
+      "@ci-doctor/agent-core": ["packages/agent-core/src/index.ts"],
+      "@ci-doctor/reporter": ["packages/reporter/src/index.ts"],
+      "@ci-doctor/patch-guard": ["packages/patch-guard/src/index.ts"],
+      "@ci-doctor/github-client": ["packages/github-client/src/index.ts"]
+    }
+  }
+}
