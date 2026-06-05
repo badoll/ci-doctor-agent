@@ -10,6 +10,10 @@ export type {
   PullRequestContext,
   RedactionReplacement,
   RedactionResult,
+  RepositoryContext,
+  RepositoryContextBudget,
+  RepositoryFileContext,
+  RepositoryFileContextStatus,
   RiskLevel,
   TokenBudget,
   WorkflowJobContext

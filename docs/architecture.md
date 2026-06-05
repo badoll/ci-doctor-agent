@@ -6,7 +6,7 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements th
 
 1. `CollectFailure`: gather failed workflow logs, workflow job metadata, pull request metadata, and diff content.
 2. `ExtractSignal`: strip ANSI output, redact secrets, and identify structured failure signals.
-3. `BuildContext`: assemble a bounded Failure Context Pack from logs, diffs, workflow job metadata, and repository hints.
+3. `BuildContext`: assemble a bounded Failure Context Pack from logs, diffs, workflow job metadata, and read-only repository snippets.
 4. `Diagnose`: produce a root-cause report from the context pack.
 5. `DecideFixability`: decide whether a failure is appropriate for a patch proposal.
 6. `GeneratePatch`: create a minimal candidate patch when allowed.
@@ -16,7 +16,7 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements th
 
 ## Current Architecture
 
-Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. The diagnosis provider is still a deterministic mock provider, not an LLM.
+Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B adds bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. The diagnosis provider is still a deterministic mock provider, not an LLM.
 
 The GitHub ingestion boundary is intentionally strict:
 
@@ -26,17 +26,26 @@ The GitHub ingestion boundary is intentionally strict:
 - Users can override job selection with repeatable `--job-name` or broad `--all-jobs`.
 - Selected workflow job metadata is copied into the Failure Context Pack and rendered as a bounded report summary.
 - GitHub API errors include the resource label, status, response message, and a permissions hint without exposing request tokens.
+- Repository context is collected only from an explicit local checkout path; GitHub source fetching is not added in Phase 2B.
 - Tests use fake clients or injected fetch implementations and do not require network access.
 - `GITHUB_TOKEN` is required only for the real `analyze-github` command path.
 - Reports and context packs still pass through redaction before rendering.
 
-Phase 2A does not post pull request comments, rerun workflows, create branches, create commits, generate patches, or modify local or remote repositories.
+Phase 2A and Phase 2B do not post pull request comments, rerun workflows, create branches, create commits, generate patches, or modify local or remote repositories as product behavior.
+
+The repository context boundary is intentionally bounded:
+
+- `context-builder` reads only changed files parsed from the unified diff.
+- Files are read from an explicit local `--repo-root`; the root path is not stored in the Failure Context Pack.
+- Snippets are centered around diff hunks and limited by max files, per-file characters, total characters, and nearby line count.
+- `.git`, `node_modules`, `.pnpm`, `dist`, `build`, `coverage`, binary files, and paths outside the repository root are skipped.
+- Snippets are redacted before they are stored in context or rendered in markdown.
 
 Package responsibilities are intentionally small:
 
 - `core`: shared domain types.
 - `log-parser`: redaction and failure signal extraction.
-- `context-builder`: deterministic context pack construction, including bounded workflow job metadata.
+- `context-builder`: deterministic context pack construction, including bounded workflow job metadata and read-only source snippets.
 - `agent-core`: provider interface and mock diagnosis provider.
 - `reporter`: markdown report rendering.
 - `patch-guard`: heuristic risk detection for unsafe diffs.

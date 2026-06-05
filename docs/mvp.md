@@ -17,6 +17,19 @@ Phase 2A adds a narrow read-only GitHub path for workflow logs, workflow job met
 - reports remain human-facing diagnosis output, not automated repository actions
 - the tool still does not post comments, rerun workflows, create branches, create commits, or modify repositories
 
+## Phase 2B Read-only Repository Context
+
+Phase 2B adds optional source snippets from a local checkout. The user must provide `--repo-root`; the tool does not fetch repository contents from GitHub. This keeps the context deterministic and locally inspectable while making diagnosis reports more useful.
+
+The repository context is bounded by explicit budgets:
+
+- maximum changed files
+- maximum characters per file
+- maximum total source context characters
+- nearby line count around changed hunks
+
+Missing files, skipped dependency/cache paths, binary files, and paths outside the repository root are recorded as bounded context findings instead of causing autonomous repair behavior. Snippets are redacted before entering FailureContextPack or markdown reports.
+
 ## Why No Real LLM Calls
 
 Real LLM calls introduce provider configuration, API keys, latency, cost, nondeterminism, and secret-handling risk. Phase 1 uses a mock diagnosis provider so the redaction, parsing, context building, and reporting pipeline can be verified offline.
@@ -32,3 +45,5 @@ The MVP is complete when:
 - Patch Guard detects unsafe patterns that weaken CI
 
 Phase 2A is complete when read-only GitHub analysis can select failed jobs by default, choose explicit jobs when requested, include bounded job metadata in context and reports, and fail with clear local errors for missing tokens, bad selections, or GitHub API read failures.
+
+Phase 2B is complete when local and fake-GitHub analysis can opt into bounded local repository context, repository snippets are redacted, missing/skipped files are handled deterministically, and all tests remain offline.

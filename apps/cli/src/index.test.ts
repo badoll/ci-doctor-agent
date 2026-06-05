@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeGitHubClient, githubFixtureKey } from "@ci-doctor/github-client";
@@ -29,6 +29,44 @@ tests/test_auth.py:42: AssertionError`
     expect(output).toContain("# CI Doctor Report");
     expect(output).toContain("Root Cause");
     expect(output).toContain("pytest");
+  });
+
+  it("can include read-only local repository context for changed files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ci-doctor-"));
+    const logPath = join(dir, "pytest.log");
+    const diffPath = join(dir, "pr.diff");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(logPath, "FAILED tests/test_auth.py::test_login - AssertionError: assert 200 == 401");
+    await writeFile(
+      diffPath,
+      `diff --git a/src/auth.py b/src/auth.py
+--- a/src/auth.py
++++ b/src/auth.py
+@@ -1,2 +1,2 @@
+-def login():
+-    return 401
++def login():
++    return 200`
+    );
+    await writeFile(
+      join(dir, "src", "auth.py"),
+      ["token=raw-secret-value", "def login():", "    return 200"].join("\n")
+    );
+
+    const output = await captureStdout(() =>
+      runAnalyze({
+        logs: logPath,
+        diff: diffPath,
+        repoRoot: dir,
+        sourceContextLines: "1",
+        format: "markdown"
+      })
+    );
+
+    expect(output).toContain("## Repository Context");
+    expect(output).toContain("src/auth.py");
+    expect(output).toContain("return 200");
+    expect(output).not.toContain("raw-secret-value");
   });
 
   it.each([
@@ -213,6 +251,53 @@ token=raw-secret-value`
     const parsed = JSON.parse(output) as { context: { workflowJobs?: Array<{ id: string }> } };
 
     expect(parsed.context.workflowJobs).toEqual([{ id: "777" }]);
+  });
+
+  it("can include local checkout context during fake GitHub analysis", async () => {
+    const repository = { owner: "octo-org", repo: "octo-repo" };
+    const repoRoot = await mkdtemp(join(tmpdir(), "ci-doctor-repo-"));
+    await mkdir(join(repoRoot, "src"), { recursive: true });
+    await writeFile(join(repoRoot, "src", "auth.ts"), ["export function login() {", "  return 200;", "}"].join("\n"));
+    const diff = `diff --git a/src/auth.ts b/src/auth.ts
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1,2 +1,2 @@
+-export function login() {
+-  return 401;
++export function login() {
++  return 200;`;
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 101, runId: 123, name: "test", status: "completed", conclusion: "failure" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 101)]: "FAILED tests/test_auth.py::test_login - AssertionError"
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: diff
+      }
+    });
+
+    const output = await captureStdout(() =>
+      runAnalyzeGithub(
+        {
+          repo: "octo-org/octo-repo",
+          runId: "123",
+          pr: "456",
+          repoRoot,
+          sourceContextLines: "1",
+          format: "markdown"
+        },
+        client
+      )
+    );
+
+    expect(output).toContain("Jobs: test (#101, failure)");
+    expect(output).toContain("## Repository Context");
+    expect(output).toContain("src/auth.ts");
+    expect(output).toContain("return 200");
   });
 
   it("rejects missing named workflow jobs with a clear message", async () => {

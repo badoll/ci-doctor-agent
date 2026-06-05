@@ -1,4 +1,4 @@
-import type { DiagnosisReport, FailureContextPack, WorkflowJobContext } from "@ci-doctor/core";
+import type { DiagnosisReport, FailureContextPack, RepositoryFileContext, WorkflowJobContext } from "@ci-doctor/core";
 import { redactSecrets } from "@ci-doctor/log-parser";
 
 export interface MarkdownReportOptions {
@@ -8,6 +8,7 @@ export interface MarkdownReportOptions {
 
 export function renderMarkdownReport(report: DiagnosisReport, options: MarkdownReportOptions = {}): string {
   const maxEvidenceChars = options.maxEvidenceChars ?? 900;
+  const repositoryContext = renderRepositoryContext(options.context, maxEvidenceChars);
   const evidence = report.evidence
     .map((item, index) => {
       const location = [item.file, item.line ? `line ${item.line}` : undefined].filter(Boolean).join(": ");
@@ -32,6 +33,7 @@ ${report.rootCause}
 
 ## Evidence
 ${evidence || "No structured evidence was available."}
+${repositoryContext}
 
 ## Suggested Fix
 ${report.suggestedFix}
@@ -47,6 +49,34 @@ ${formatEnum(report.riskLevel)}
 }
 
 export { renderMarkdownReport as renderMarkdown };
+
+function renderRepositoryContext(context: FailureContextPack | undefined, maxExcerptChars: number): string {
+  const repositoryContext = context?.repositoryContext;
+  if (!repositoryContext || repositoryContext.files.length === 0) {
+    return "";
+  }
+
+  const files = repositoryContext.files.map(renderRepositoryFileContext(maxExcerptChars)).join("\n\n");
+  return `\n## Repository Context\n${files}\n`;
+}
+
+function renderRepositoryFileContext(maxExcerptChars: number) {
+  return (file: RepositoryFileContext, index: number): string => {
+    const location = file.startLine && file.endLine ? ` (lines ${file.startLine}-${file.endLine})` : "";
+    const heading = `${index + 1}. **${file.path}**${location}`;
+
+    if (file.status !== "included") {
+      return `${heading}\n   Status: ${formatEnum(file.status)}\n   Reason: ${file.reason ?? "Not available"}`;
+    }
+
+    const truncated = file.truncated ? "\n   Truncated: Yes" : "";
+    const excerpt = file.excerpt
+      ? `\n\n\`\`\`text\n${truncateExcerpt(file.excerpt, maxExcerptChars)}\n\`\`\``
+      : "";
+
+    return `${heading}\n   Status: Included${truncated}${excerpt}`;
+  };
+}
 
 function formatEnum(value: string): string {
   return value

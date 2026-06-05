@@ -24,7 +24,85 @@ This repository is being advanced in goal mode. Each phase must stay diagnosis-f
 
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 
-### Current Phase: Phase 2A Completion
+### Current Phase: Phase 2B Read-only Repository Context
+
+Phase 2B is a bounded local repository context phase.
+
+#### Phase Goal
+
+Add deterministic, read-only repository context around changed files so diagnosis reports can reference nearby source snippets without modifying code, generating patches, calling networks, or weakening CI.
+
+#### Allowed Work
+
+- Read local repository files referenced by pull request diffs.
+- Add bounded repository context types and small helper functions.
+- Add local CLI options for repository root and source-context budgets.
+- Use fake/local repository fixtures in offline tests.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md.
+- Run local validation commands.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not modify source files as product behavior.
+- Do not generate patches or patch suggestions.
+- Do not post pull request comments.
+- Do not call real GitHub APIs from repository context code.
+- Do not call LLM providers.
+- Do not send repository snippets or secrets outside the local process.
+- Do not read unbounded repository trees.
+- Do not include binary files, oversized files, node_modules, .git, or other dependency/cache directories in context.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+
+#### Definition of Done
+
+- FailureContextPack can include bounded repository snippets for changed files.
+- Repository context is read-only, deterministic, and budgeted by explicit limits.
+- Secret redaction runs before repository snippets are stored in context or rendered in reports.
+- CLI local analysis can opt into repository context using a local repo root.
+- GitHub analysis can use a local checkout path for source context while GitHub network calls remain isolated in packages/github-client.
+- Offline tests cover changed-file source context, budget truncation, missing-file behavior, and redaction.
+- Documentation describes Phase 2B as read-only context gathering only.
+- Required validation commands pass.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- FailureContextPack can include bounded repository context for changed files.
+- context-builder can read local checkout files around unified-diff hunks using explicit budgets.
+- Repository snippets are redacted before storage in context and before markdown rendering.
+- Missing files, binary files, dependency/cache paths, path traversal, and budget exhaustion are recorded without autonomous repair behavior.
+- The local CLI and read-only GitHub CLI can opt into repository context with `--repo-root`.
+- Offline tests cover changed-file source context, redaction, truncation, missing files, path traversal skip, local CLI context, and fake GitHub context.
+- README.md, docs/architecture.md, and docs/mvp.md describe Phase 2B as read-only local context gathering.
+
+Still not implemented:
+
+- No source fetching from GitHub for repository context.
+- No PR comment posting.
+- No workflow reruns.
+- No real LLM provider calls.
+- No patch generation, patch application, or automated code modification.
+- No branch, commit, push, or pull request automation as product behavior.
+
+Safety boundary:
+
+- Phase 2B remains diagnosis-only and read-only.
+- Repository context requires explicit local `--repo-root` opt-in.
+- Repository root paths are not stored in FailureContextPack or rendered in reports.
+- Repository snippets are bounded by file count, per-file characters, total characters, and nearby line count.
+- Secrets are redacted before context construction and report rendering.
+
+### Completed Phase: Phase 2A Completion
 
 Phase 2A is a read-only GitHub ingestion completion phase.
 

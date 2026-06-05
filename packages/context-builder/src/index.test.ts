@@ -1,5 +1,8 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildFailureContextPack, parseChangedFiles, truncateMiddle } from "./index.js";
+import { buildFailureContextPack, buildRepositoryContext, parseChangedFiles, truncateMiddle } from "./index.js";
 
 describe("context builder", () => {
   it("parses changed files from unified diffs", () => {
@@ -71,4 +74,113 @@ index 123..456 100644
       }
     ]);
   });
+
+  it("builds redacted source context around changed file hunks", async () => {
+    const repoRoot = await createTempRepo();
+    await mkdir(join(repoRoot, "src"), { recursive: true });
+    await writeFile(
+      join(repoRoot, "src", "auth.ts"),
+      [
+        "export function login(password: string) {",
+        "  const token = \"raw-secret-value\";",
+        "  if (password === \"wrong\") {",
+        "    return 200;",
+        "  }",
+        "  return 401;",
+        "}"
+      ].join("\n")
+    );
+    const diff = `diff --git a/src/auth.ts b/src/auth.ts
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -2,3 +2,3 @@
+-  if (password === "wrong") {
+-    return 401;
++  if (password === "wrong") {
++    return 200;`;
+
+    const context = await buildRepositoryContext({
+      repoRoot,
+      diff,
+      contextLines: 1
+    });
+
+    expect(context.files).toHaveLength(1);
+    expect(context.files[0]).toMatchObject({
+      path: "src/auth.ts",
+      status: "included",
+      startLine: 1,
+      endLine: 5
+    });
+    expect(context.files[0]?.excerpt).toContain("return 200");
+    expect(context.files[0]?.excerpt).not.toContain("raw-secret-value");
+    expect(context.redactionCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("truncates repository context using explicit budgets", async () => {
+    const repoRoot = await createTempRepo();
+    await mkdir(join(repoRoot, "src"), { recursive: true });
+    await writeFile(join(repoRoot, "src", "large.ts"), Array.from({ length: 80 }, (_, index) => `line ${index}`).join("\n"));
+    const diff = `diff --git a/src/large.ts b/src/large.ts
+--- a/src/large.ts
++++ b/src/large.ts
+@@ -20,1 +20,1 @@
+-old
++new`;
+
+    const context = await buildRepositoryContext({
+      repoRoot,
+      diff,
+      contextLines: 20,
+      maxFileChars: 120,
+      maxTotalChars: 120
+    });
+
+    expect(context.files[0]?.status).toBe("included");
+    expect(context.files[0]?.truncated).toBe(true);
+    expect(context.files[0]?.excerpt?.length).toBeLessThanOrEqual(120);
+  });
+
+  it("records missing files without throwing", async () => {
+    const repoRoot = await createTempRepo();
+    const diff = `diff --git a/src/missing.ts b/src/missing.ts
+--- a/src/missing.ts
++++ b/src/missing.ts
+@@ -1 +1 @@
+-old
++new`;
+
+    const context = await buildRepositoryContext({ repoRoot, diff });
+
+    expect(context.files).toEqual([
+      {
+        path: "src/missing.ts",
+        status: "missing",
+        truncated: false,
+        reason: "file not found in local checkout"
+      }
+    ]);
+  });
+
+  it("skips paths that resolve outside the repository root", async () => {
+    const repoRoot = await createTempRepo();
+    const diff = `diff --git a/../secret.txt b/../secret.txt
+--- a/../secret.txt
++++ b/../secret.txt
+@@ -1 +1 @@
+-old
++new`;
+
+    const context = await buildRepositoryContext({ repoRoot, diff });
+
+    expect(context.files[0]).toMatchObject({
+      path: "../secret.txt",
+      status: "skipped",
+      reason: "path resolves outside repository root"
+    });
+  });
 });
+
+async function createTempRepo(): Promise<string> {
+  return mkdtemp(join(tmpdir(), "ci-doctor-repo-"));
+}

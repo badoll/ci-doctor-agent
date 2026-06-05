@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { MockDiagnosisProvider } from "@ci-doctor/agent-core";
-import { buildFailureContextPack } from "@ci-doctor/context-builder";
+import { buildFailureContextPack, buildRepositoryContext } from "@ci-doctor/context-builder";
 import {
   createGitHubClientFromEnv,
   formatGitHubRepositorySlug,
@@ -20,6 +20,11 @@ import { Command } from "commander";
 type AnalyzeOptions = {
   logs: string;
   diff?: string;
+  repoRoot?: string;
+  sourceContextLines?: string;
+  sourceContextMaxFiles?: string;
+  sourceContextMaxFileChars?: string;
+  sourceContextMaxTotalChars?: string;
   format?: "markdown" | "json";
   json?: boolean;
 };
@@ -31,8 +36,21 @@ type AnalyzeGitHubOptions = {
   jobName?: string[];
   allJobs?: boolean;
   pr: string;
+  repoRoot?: string;
+  sourceContextLines?: string;
+  sourceContextMaxFiles?: string;
+  sourceContextMaxFileChars?: string;
+  sourceContextMaxTotalChars?: string;
   format?: "markdown" | "json";
   json?: boolean;
+};
+
+type RepositoryContextOptions = {
+  repoRoot?: string;
+  sourceContextLines?: string;
+  sourceContextMaxFiles?: string;
+  sourceContextMaxFileChars?: string;
+  sourceContextMaxTotalChars?: string;
 };
 
 type OutputFormat = "markdown" | "json";
@@ -53,6 +71,11 @@ export function buildCliProgram(): Command {
     .command("analyze")
     .requiredOption("--logs <path>", "path to a local CI log file")
     .option("--diff <path>", "path to a local unified diff file")
+    .option("--repo-root <path>", "local repository root for read-only source context")
+    .option("--source-context-lines <count>", "nearby source lines to include around changed hunks")
+    .option("--source-context-max-files <count>", "maximum changed files to read for source context")
+    .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
+    .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
     .option("--format <format>", "output format: markdown or json", "markdown")
     .option("--json", "print JSON output")
     .action(async (options: AnalyzeOptions) => {
@@ -68,6 +91,11 @@ export function buildCliProgram(): Command {
     .option("--job-name <name>", "workflow job name to include from a run; repeatable", collectValues)
     .option("--all-jobs", "include all workflow jobs from a run instead of only failed jobs")
     .requiredOption("--pr <number>", "pull request number")
+    .option("--repo-root <path>", "local checkout root for read-only source context")
+    .option("--source-context-lines <count>", "nearby source lines to include around changed hunks")
+    .option("--source-context-max-files <count>", "maximum changed files to read for source context")
+    .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
+    .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
     .option("--format <format>", "output format: markdown or json", "markdown")
     .option("--json", "print JSON output")
     .action(async (options: AnalyzeGitHubOptions) => {
@@ -85,9 +113,11 @@ export async function runAnalyze(options: AnalyzeOptions): Promise<void> {
   const format = resolveOutputFormat(options);
   const rawLog = await readLocalFile(options.logs, "log");
   const diff = options.diff ? await readLocalFile(options.diff, "diff") : undefined;
+  const repositoryContext = await buildOptionalRepositoryContext(diff, options);
   const context = buildFailureContextPack({
     rawLog,
     diff,
+    repositoryContext,
     source: "local-file"
   });
 
@@ -134,6 +164,7 @@ export async function runAnalyzeGithub(
     repo: formatGitHubRepositorySlug(repository),
     runId: logResult.runId,
     workflowJobs: logResult.workflowJobs,
+    repositoryContext: await buildOptionalRepositoryContext(diffResult.diff, options),
     prNumber: diffResult.pullNumber,
     source: "github-actions"
   });
@@ -240,6 +271,24 @@ async function printDiagnosis(context: FailureContextPack, format: OutputFormat)
   process.stdout.write(renderMarkdownReport(report, { context }));
 }
 
+async function buildOptionalRepositoryContext(
+  diff: string | undefined,
+  options: RepositoryContextOptions
+): Promise<FailureContextPack["repositoryContext"] | undefined> {
+  if (!diff || !options.repoRoot) {
+    return undefined;
+  }
+
+  return buildRepositoryContext({
+    repoRoot: options.repoRoot,
+    diff,
+    contextLines: parseOptionalPositiveInteger(options.sourceContextLines, "source-context-lines"),
+    maxFiles: parseOptionalPositiveInteger(options.sourceContextMaxFiles, "source-context-max-files"),
+    maxFileChars: parseOptionalPositiveInteger(options.sourceContextMaxFileChars, "source-context-max-file-chars"),
+    maxTotalChars: parseOptionalPositiveInteger(options.sourceContextMaxTotalChars, "source-context-max-total-chars")
+  });
+}
+
 async function readLocalFile(path: string, label: string): Promise<string> {
   try {
     return await readFile(path, "utf8");
@@ -263,6 +312,13 @@ function parsePositiveInteger(value: string, label: string): number {
     throw new Error(`${label} must be a positive integer.`);
   }
   return numberValue;
+}
+
+function parseOptionalPositiveInteger(value: string | undefined, label: string): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return parsePositiveInteger(value, label);
 }
 
 function collectValues(value: string, previous: string[] = []): string[] {

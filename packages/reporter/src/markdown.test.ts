@@ -108,4 +108,58 @@ describe("markdown reporter", () => {
     expect(markdown).toContain("Pull Request: #456");
     expect(markdown).toContain("Jobs: CI / test (#101, failure)");
   });
+
+  it("renders repository context snippets and redacts them", () => {
+    const report: DiagnosisReport = {
+      failureKind: "test",
+      confidence: 0.9,
+      rootCause: "A nearby source change appears related.",
+      evidence: [],
+      suggestedFix: "Review the changed source.",
+      autoFixEligibility: "not_eligible",
+      riskLevel: "low"
+    };
+    const context: FailureContextPack = {
+      source: "local-file",
+      repositoryContext: {
+        redactionCount: 1,
+        tokenBudget: {
+          maxFiles: 8,
+          maxFileChars: 4000,
+          maxTotalChars: 16000,
+          contextLines: 20
+        },
+        files: [
+          {
+            path: "src/auth.ts",
+            status: "included",
+            startLine: 10,
+            endLine: 12,
+            excerpt: "10 | const token = raw-secret-value;\n11 | return 200;",
+            truncated: false
+          },
+          {
+            path: "src/missing.ts",
+            status: "missing",
+            truncated: false,
+            reason: "file not found in local checkout"
+          }
+        ]
+      },
+      signals: [],
+      compactLogExcerpt: "",
+      redactionCount: 1,
+      tokenBudget: {
+        maxLogChars: 20000,
+        maxDiffChars: 12000
+      }
+    };
+
+    const markdown = renderMarkdownReport(report, { context });
+    expect(markdown).toContain("## Repository Context");
+    expect(markdown).toContain("src/auth.ts");
+    expect(markdown).toContain("Status: Included");
+    expect(markdown).toContain("src/missing.ts");
+    expect(markdown).not.toContain("raw-secret-value");
+  });
 });

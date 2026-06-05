@@ -33,6 +33,12 @@ JSON output is also available:
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
 ```
 
+To include bounded read-only snippets from a local checkout, pass an explicit repository root:
+
+```sh
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --repo-root . --format markdown
+```
+
 ## Read-only GitHub Demo
 
 Phase 2A can read failed jobs from a workflow run, plus a pull request diff:
@@ -63,6 +69,8 @@ GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --job-id 789 --
 
 Markdown and JSON output include bounded GitHub metadata when available: repository, workflow run id, pull request number, and selected workflow jobs. GitHub API errors include the requested resource, HTTP status, and response message so permission or selection problems are easier to fix.
 
+If the repository is checked out locally, add `--repo-root .` to include bounded source snippets around changed-file hunks. This is local filesystem reading only; it does not fetch source files from GitHub or modify the checkout.
+
 ## Current Scope
 
 Included:
@@ -71,6 +79,7 @@ Included:
 - offline local CLI
 - read-only GitHub ingestion CLI
 - bounded GitHub job metadata in context and reports
+- bounded local repository context around changed files
 - deterministic log parser
 - secret redaction
 - failure context builder

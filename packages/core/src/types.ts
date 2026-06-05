@@ -55,11 +55,37 @@ export interface WorkflowJobContext {
   completedAt?: string;
 }
 
+export interface RepositoryContextBudget {
+  maxFiles: number;
+  maxFileChars: number;
+  maxTotalChars: number;
+  contextLines: number;
+}
+
+export type RepositoryFileContextStatus = "included" | "missing" | "skipped";
+
+export interface RepositoryFileContext {
+  path: string;
+  status: RepositoryFileContextStatus;
+  startLine?: number;
+  endLine?: number;
+  excerpt?: string;
+  truncated: boolean;
+  reason?: string;
+}
+
+export interface RepositoryContext {
+  files: RepositoryFileContext[];
+  redactionCount: number;
+  tokenBudget: RepositoryContextBudget;
+}
+
 export interface FailureContextPack {
   source: "local-fixture" | "local-file" | "github-actions";
   repo?: string;
   runId?: string;
   workflowJobs?: WorkflowJobContext[];
+  repositoryContext?: RepositoryContext;
   pr?: PullRequestContext;
   signals: LogSignal[];
   compactLogExcerpt: string;
