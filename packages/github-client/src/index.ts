@@ -52,6 +52,24 @@ export interface GitHubPullRequestDiffResult {
   diff: string;
 }
 
+export interface DeliverPullRequestCommentInput {
+  repository: GitHubRepositoryRef;
+  pullNumber: string | number;
+  body: string;
+}
+
+export interface PullRequestCommentDeliveryResult {
+  mode: "dry-run" | "fake";
+  repository: GitHubRepositoryRef;
+  pullNumber: number;
+  body: string;
+  created: false;
+}
+
+export interface PullRequestCommentClient {
+  deliverPullRequestComment(input: DeliverPullRequestCommentInput): Promise<PullRequestCommentDeliveryResult>;
+}
+
 export interface GitHubClient {
   listWorkflowRunJobs(input: ListWorkflowRunJobsInput): Promise<GitHubWorkflowJob[]>;
   fetchWorkflowRunLogs(input: FetchWorkflowRunLogsInput): Promise<GitHubLogResult>;
@@ -94,6 +112,47 @@ export class GitHubClientError extends Error {
     super(message);
     this.name = "GitHubClientError";
   }
+}
+
+export class DryRunPullRequestCommentClient implements PullRequestCommentClient {
+  async deliverPullRequestComment(input: DeliverPullRequestCommentInput): Promise<PullRequestCommentDeliveryResult> {
+    const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+    return {
+      mode: "dry-run",
+      repository: input.repository,
+      pullNumber,
+      body: input.body,
+      created: false
+    };
+  }
+}
+
+export class FakePullRequestCommentClient implements PullRequestCommentClient {
+  readonly deliveries: PullRequestCommentDeliveryResult[] = [];
+
+  async deliverPullRequestComment(input: DeliverPullRequestCommentInput): Promise<PullRequestCommentDeliveryResult> {
+    const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+    const result: PullRequestCommentDeliveryResult = {
+      mode: "fake",
+      repository: input.repository,
+      pullNumber,
+      body: input.body,
+      created: false
+    };
+    this.deliveries.push(result);
+    return result;
+  }
+}
+
+export function createPullRequestCommentClient(mode = "dry-run"): PullRequestCommentClient {
+  const normalizedMode = mode.trim().toLowerCase();
+  if (!normalizedMode || normalizedMode === "dry-run") {
+    return new DryRunPullRequestCommentClient();
+  }
+
+  throw new GitHubClientError(
+    `Pull request comment delivery mode "${normalizedMode}" is not available in Phase 3. Use dry-run; real posting requires a future explicit opt-in implementation.`
+  );
 }
 
 export class GitHubRestClient implements GitHubClient {

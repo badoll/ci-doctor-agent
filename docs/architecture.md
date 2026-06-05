@@ -12,7 +12,7 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements th
 6. `GeneratePatch`: create a minimal candidate patch when allowed.
 7. `GuardPatch`: reject changes that skip tests, weaken CI, or lower quality gates.
 8. `Verify`: run relevant local or CI checks against the candidate patch.
-9. `Report`: provide a human-readable diagnosis and any safe next steps.
+9. `Report`: provide a human-readable diagnosis and any safe next steps; future delivery must remain opt-in.
 
 ## Current Architecture
 
@@ -48,14 +48,21 @@ The provider boundary is intentionally conservative:
 - `renderModelReadyContext` creates deterministic context text after redaction.
 - No real LLM SDKs, API keys, or network calls are required or used in Phase 2C.
 
+The report delivery boundary is dry-run only in Phase 3:
+
+- `reporter` can render a pull request comment body from the redacted markdown report.
+- `github-client` defines pull request comment delivery interfaces plus dry-run and fake clients.
+- Dry-run and fake delivery return `created: false`; they do not call GitHub.
+- Real pull request comment posting modes fail locally and require a future explicit opt-in implementation.
+
 Package responsibilities are intentionally small:
 
 - `core`: shared domain types.
 - `log-parser`: redaction and failure signal extraction.
 - `context-builder`: deterministic context pack construction, including bounded workflow job metadata and read-only source snippets.
 - `agent-core`: provider interface, mock diagnosis provider, provider selection boundary, and redacted model-ready context rendering.
-- `reporter`: markdown report rendering.
+- `reporter`: markdown report rendering and PR comment body rendering.
 - `patch-guard`: heuristic risk detection for unsafe diffs.
-- `github-client`: read-only GitHub REST abstraction, REST implementation, and fake client for tests.
+- `github-client`: read-only GitHub REST abstraction, REST implementation, fake client for tests, and dry-run/fake comment delivery boundary.
 - `apps/cli`: local file workflow and read-only GitHub ingestion workflow.
 - `apps/action`: future GitHub Action placeholder.

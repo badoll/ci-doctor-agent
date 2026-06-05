@@ -24,7 +24,82 @@ This repository is being advanced in goal mode. Each phase must stay diagnosis-f
 
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 
-### Current Phase: Phase 2C Diagnosis Provider Boundary
+### Current Phase: Phase 3 Report Delivery Design
+
+Phase 3 is a dry-run report delivery boundary phase.
+
+#### Phase Goal
+
+Design the pull request comment rendering and delivery client boundary so CI Doctor can prepare a safe human-readable report for future posting, while default behavior remains no posting and all tests stay offline.
+
+#### Allowed Work
+
+- Add a PR comment renderer that reuses the redacted markdown report.
+- Add delivery types and dry-run/fake clients for offline tests.
+- Add CLI options for delivery mode only if the default remains non-posting and unsupported real post modes fail locally.
+- Add offline Vitest tests for dry-run rendering, fake delivery recording, and unsupported post behavior.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md.
+- Run local validation commands.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not post real pull request comments.
+- Do not add a real GitHub PR comment POST call.
+- Do not require GitHub tokens for local fixture analysis or tests.
+- Do not rerun workflows.
+- Do not call LLM providers.
+- Do not generate or apply patches.
+- Do not create branches, commits, pushes, or pull requests as product behavior.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+
+#### Definition of Done
+
+- A PR comment renderer exists and uses redacted report content.
+- Delivery client boundaries exist for dry-run/fake use only.
+- Default CLI behavior remains stdout report rendering and no posting.
+- Unsupported real posting modes fail locally with clear errors.
+- Offline tests prove dry-run/fake delivery behavior without network calls.
+- Documentation describes future PR comment posting as planned opt-in only.
+- Required validation commands pass.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- reporter can render a PR comment body from the already redacted markdown diagnosis report.
+- The PR comment body includes a marker and human-review/no-modification safety footer.
+- github-client exposes a PullRequestCommentClient boundary with dry-run and fake implementations.
+- Dry-run and fake delivery return `created: false` and never call GitHub.
+- Unsupported real posting modes fail locally with a clear Phase 3 error.
+- Offline tests cover PR comment redaction, dry-run delivery, fake delivery recording, and unsupported post behavior.
+- README.md, docs/architecture.md, and docs/mvp.md describe real PR comment posting as future opt-in work only.
+
+Still not implemented:
+
+- No real pull request comment posting.
+- No GitHub comment POST endpoint.
+- No token requirement for delivery tests.
+- No workflow reruns.
+- No LLM provider calls.
+- No patch generation or patch application.
+
+Safety boundary:
+
+- Phase 3 remains diagnosis-first and human-in-the-loop.
+- Default CLI behavior remains stdout rendering and no posting.
+- Delivery clients are dry-run/fake only.
+- Real posting requires a future explicit opt-in implementation and is not executable in this phase.
+
+### Completed Phase: Phase 2C Diagnosis Provider Boundary
 
 Phase 2C is a provider-boundary and model-ready context phase.
 

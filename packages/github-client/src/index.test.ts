@@ -1,10 +1,13 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  DryRunPullRequestCommentClient,
   FakeGitHubClient,
+  FakePullRequestCommentClient,
   GitHubClientError,
   GitHubRestClient,
   createGitHubClientFromEnv,
+  createPullRequestCommentClient,
   extractWorkflowLogArchiveText,
   githubFixtureKey,
   isFailedWorkflowJob,
@@ -169,6 +172,44 @@ describe("GitHub client", () => {
     );
     expect(isFailedWorkflowJob({ id: 3, runId: 1, name: "skip", status: "completed", conclusion: "skipped" })).toBe(
       false
+    );
+  });
+
+  it("supports dry-run pull request comment delivery without posting", async () => {
+    const client = new DryRunPullRequestCommentClient();
+
+    await expect(
+      client.deliverPullRequestComment({
+        repository,
+        pullNumber: 456,
+        body: "# CI Doctor Report"
+      })
+    ).resolves.toEqual({
+      mode: "dry-run",
+      repository,
+      pullNumber: 456,
+      body: "# CI Doctor Report",
+      created: false
+    });
+  });
+
+  it("records fake pull request comment deliveries for offline tests", async () => {
+    const client = new FakePullRequestCommentClient();
+    const result = await client.deliverPullRequestComment({
+      repository,
+      pullNumber: 456,
+      body: "# CI Doctor Report"
+    });
+
+    expect(result.mode).toBe("fake");
+    expect(result.created).toBe(false);
+    expect(client.deliveries).toEqual([result]);
+  });
+
+  it("rejects real pull request comment posting modes locally", () => {
+    expect(createPullRequestCommentClient("dry-run")).toBeInstanceOf(DryRunPullRequestCommentClient);
+    expect(() => createPullRequestCommentClient("post")).toThrow(
+      'Pull request comment delivery mode "post" is not available in Phase 3'
     );
   });
 });

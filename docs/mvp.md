@@ -42,6 +42,12 @@ The project can render deterministic model-ready context text, but that text rem
 
 Real OpenAI, Anthropic, Gemini, or other LLM providers remain future opt-in work. They must not be required for build, test, typecheck, lint, or the local fixture demo.
 
+## Phase 3 Report Delivery Design
+
+Phase 3 adds the shape of future pull request comment delivery without posting anything. The reporter can render a redacted PR comment body, and `github-client` exposes dry-run/fake delivery clients for offline tests.
+
+Dry-run and fake delivery results are marked `created: false`. A real posting mode is intentionally unavailable and fails locally. Future PR comment posting must be explicit opt-in work with token handling, permissions, rate limits, and human-review safety documented before use.
+
 ## MVP Completion Standard
 
 The MVP is complete when:
@@ -57,3 +63,5 @@ Phase 2A is complete when read-only GitHub analysis can select failed jobs by de
 Phase 2B is complete when local and fake-GitHub analysis can opt into bounded local repository context, repository snippets are redacted, missing/skipped files are handled deterministically, and all tests remain offline.
 
 Phase 2C is complete when provider selection defaults to mock, unsupported providers fail locally, model-ready context is deterministic and redacted, and no real LLM API key is required.
+
+Phase 3 is complete when PR comment bodies can be rendered safely, dry-run/fake delivery is testable offline, real posting modes fail locally, and default CLI behavior remains no posting.

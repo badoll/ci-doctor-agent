@@ -16,6 +16,7 @@ The first useful job is to explain why CI failed. CI Doctor Agent is intentional
 - Real GitHub network calls are isolated in `packages/github-client`.
 - The project makes no real OpenAI, Anthropic, Gemini, or other LLM calls.
 - The project never creates branches, commits, PR comments, workflow reruns, or patches.
+- PR comment delivery is dry-run/fake only in the current implementation.
 - The tool must not weaken CI to make a failure disappear.
 
 ## Local Demo
@@ -87,6 +88,7 @@ Included:
 - bounded GitHub job metadata in context and reports
 - bounded local repository context around changed files
 - explicit mock-only diagnosis provider boundary
+- dry-run/fake PR comment rendering and delivery boundary
 - deterministic log parser
 - secret redaction
 - failure context builder
@@ -100,6 +102,7 @@ Fixture logs currently cover pytest, Vitest/Jest, TypeScript, ESLint, dependency
 Not included:
 
 - live pull request comments
+- real pull request comment posting
 - real LLM calls
 - automatic patch generation
 - automatic repository modification
