@@ -55,6 +55,14 @@ The report delivery boundary is dry-run only in Phase 3:
 - Dry-run and fake delivery return `created: false`; they do not call GitHub.
 - Real pull request comment posting modes fail locally and require a future explicit opt-in implementation.
 
+The patch proposal boundary is guard-first in Phase 4:
+
+- Patch Guard remains deterministic and line-based.
+- `evaluatePatchProposal` summarizes whether a proposal is allowed, needs review, or blocked.
+- Blockers include skipped/focused tests, expected-failure markers, CI bypass flags, deleted tests/workflows, and removed quality steps.
+- Warnings include lint and TypeScript suppression comments or obvious coverage threshold lowering.
+- The project still does not generate, apply, commit, push, or post patches automatically.
+
 Package responsibilities are intentionally small:
 
 - `core`: shared domain types.
@@ -62,7 +70,7 @@ Package responsibilities are intentionally small:
 - `context-builder`: deterministic context pack construction, including bounded workflow job metadata and read-only source snippets.
 - `agent-core`: provider interface, mock diagnosis provider, provider selection boundary, and redacted model-ready context rendering.
 - `reporter`: markdown report rendering and PR comment body rendering.
-- `patch-guard`: heuristic risk detection for unsafe diffs.
+- `patch-guard`: heuristic risk detection and proposal-only guard summaries for unsafe diffs.
 - `github-client`: read-only GitHub REST abstraction, REST implementation, fake client for tests, and dry-run/fake comment delivery boundary.
 - `apps/cli`: local file workflow and read-only GitHub ingestion workflow.
 - `apps/action`: future GitHub Action placeholder.

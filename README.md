@@ -89,6 +89,7 @@ Included:
 - bounded local repository context around changed files
 - explicit mock-only diagnosis provider boundary
 - dry-run/fake PR comment rendering and delivery boundary
+- expanded Patch Guard for unsafe proposal screening
 - deterministic log parser
 - secret redaction
 - failure context builder
@@ -105,6 +106,7 @@ Not included:
 - real pull request comment posting
 - real LLM calls
 - automatic patch generation
+- automatic patch application
 - automatic repository modification
 - automatic branch or commit creation
 - automatic workflow reruns

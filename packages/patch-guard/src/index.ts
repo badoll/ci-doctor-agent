@@ -1,5 +1,13 @@
 import type { PatchGuardFinding } from "@ci-doctor/core";
 
+export type PatchProposalGuardStatus = "allowed" | "needs_review" | "blocked";
+
+export interface PatchProposalGuardResult {
+  status: PatchProposalGuardStatus;
+  findings: PatchGuardFinding[];
+  summary: string;
+}
+
 type DiffLine = {
   content: string;
   file?: string;
@@ -30,9 +38,34 @@ export function analyzePatch(diff: string): PatchGuardFinding[] {
         file
       });
     }
+    if (isWorkflowFile(file)) {
+      findings.push({
+        ruleId: "delete-workflow-file",
+        severity: "blocker",
+        message: "Deleting GitHub Actions workflow files can remove CI enforcement.",
+        file
+      });
+    }
   }
 
   return findings;
+}
+
+export function evaluatePatchProposal(diff: string): PatchProposalGuardResult {
+  const findings = analyzePatch(diff);
+  const blockerCount = findings.filter((finding) => finding.severity === "blocker").length;
+  const warningCount = findings.filter((finding) => finding.severity === "warning").length;
+  const status: PatchProposalGuardStatus = blockerCount > 0 ? "blocked" : warningCount > 0 ? "needs_review" : "allowed";
+  const summary =
+    findings.length === 0
+      ? "Patch proposal passed Patch Guard heuristic checks."
+      : `Patch Guard found ${blockerCount} blocker(s) and ${warningCount} warning(s).`;
+
+  return {
+    status,
+    findings,
+    summary
+  };
 }
 
 function inspectAddedLine(line: DiffLine, findings: PatchGuardFinding[]): void {
@@ -48,6 +81,15 @@ function inspectAddedLine(line: DiffLine, findings: PatchGuardFinding[]): void {
     });
   }
 
+  if (/\b(?:test|it|describe)\.only\b|\b(?:fit|fdescribe)\s*\(/.test(added)) {
+    findings.push({
+      ruleId: "add-focused-js-test",
+      severity: "blocker",
+      message: "Adding focused JavaScript tests can hide the rest of the test suite from CI.",
+      ...common
+    });
+  }
+
   if (/pytest\.mark\.skip/.test(added)) {
     findings.push({
       ruleId: "add-pytest-skip",
@@ -57,11 +99,38 @@ function inspectAddedLine(line: DiffLine, findings: PatchGuardFinding[]): void {
     });
   }
 
+  if (/pytest\.mark\.xfail/.test(added)) {
+    findings.push({
+      ruleId: "add-pytest-xfail",
+      severity: "blocker",
+      message: "Adding pytest xfail markers can hide failing behavior instead of fixing it.",
+      ...common
+    });
+  }
+
   if (/@Disabled\b/.test(added)) {
     findings.push({
       ruleId: "add-disabled-test",
       severity: "blocker",
       message: "Adding @Disabled hides Java or Kotlin tests from CI.",
+      ...common
+    });
+  }
+
+  if (/\b(?:eslint-disable|eslint-disable-next-line|eslint-disable-line)\b/.test(added)) {
+    findings.push({
+      ruleId: "add-eslint-disable",
+      severity: "warning",
+      message: "Adding eslint disable comments can hide lint failures instead of fixing them.",
+      ...common
+    });
+  }
+
+  if (/@ts-(?:ignore|nocheck|expect-error)\b/.test(added)) {
+    findings.push({
+      ruleId: "add-typescript-suppression",
+      severity: "warning",
+      message: "Adding TypeScript suppression comments can hide type failures instead of fixing them.",
       ...common
     });
   }
@@ -80,6 +149,42 @@ function inspectAddedLine(line: DiffLine, findings: PatchGuardFinding[]): void {
       ruleId: "add-command-or-true",
       severity: "blocker",
       message: "Adding || true to a CI command can bypass real failures.",
+      ...common
+    });
+  }
+
+  if (/\b(?:jest|vitest)\b.*--passWithNoTests\b/.test(added)) {
+    findings.push({
+      ruleId: "add-pass-with-no-tests",
+      severity: "blocker",
+      message: "Adding pass-with-no-tests flags can let CI pass when tests are not discovered.",
+      ...common
+    });
+  }
+
+  if (/\bpytest\b.*--(?:continue-on-collection-errors|ignore|ignore-glob)\b/.test(added)) {
+    findings.push({
+      ruleId: "add-pytest-ignore-failure",
+      severity: "blocker",
+      message: "Adding pytest ignore or continue-on-collection-errors flags can hide real test failures.",
+      ...common
+    });
+  }
+
+  if (/\b(?:mvn|maven)\b.*(?:-DskipTests|-Dmaven\.test\.skip=true)\b/.test(added)) {
+    findings.push({
+      ruleId: "add-maven-test-skip",
+      severity: "blocker",
+      message: "Adding Maven test skip flags weakens CI instead of fixing tests.",
+      ...common
+    });
+  }
+
+  if (/\b(?:gradle|gradlew)\b.*(?:-x\s+test|--exclude-task\s+test)\b/.test(added)) {
+    findings.push({
+      ruleId: "add-gradle-test-skip",
+      severity: "blocker",
+      message: "Adding Gradle test exclusion flags weakens CI instead of fixing tests.",
       ...common
     });
   }

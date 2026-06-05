@@ -24,7 +24,76 @@ This repository is being advanced in goal mode. Each phase must stay diagnosis-f
 
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 
-### Current Phase: Phase 3 Report Delivery Design
+### Current Phase: Phase 4 Patch Proposal Guardrails
+
+Phase 4 is a proposal-only patch guardrails phase.
+
+#### Phase Goal
+
+Strengthen Patch Guard so future patch proposals are screened for CI-weakening behavior before any human sees them, while the product still does not generate, apply, commit, push, or post patches automatically.
+
+#### Allowed Work
+
+- Expand heuristic Patch Guard rules for unsafe test, lint, typecheck, build, and coverage bypasses.
+- Add proposal-only safety types or helpers that summarize guard findings without applying patches.
+- Add offline Vitest tests for additional unsafe patch patterns.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md.
+- Run local validation commands.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not generate business-code patches as product output.
+- Do not apply patches to the repository as product behavior.
+- Do not create branches, commits, pushes, or pull requests as product behavior.
+- Do not post pull request comments.
+- Do not rerun workflows.
+- Do not call LLM providers.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+
+#### Definition of Done
+
+- Patch Guard detects additional unsafe patterns that weaken tests, CI, or coverage.
+- Guard findings remain deterministic, offline, and line-based.
+- A proposal-only guard summary exists without applying patches.
+- Tests cover added unsafe patterns and safe-patch non-findings.
+- Documentation states patch proposals are future/human-reviewed only and never auto-applied.
+- Required validation commands pass.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- Patch Guard detects focused JavaScript tests, pytest xfail markers, lint suppressions, TypeScript suppressions, pass-with-no-tests flags, pytest ignore/collection bypasses, Maven/Gradle test skip flags, and deleted workflow files.
+- `evaluatePatchProposal` summarizes guard outcomes as allowed, needs_review, or blocked without applying patches.
+- Offline tests cover additional unsafe patch patterns and safe proposal non-findings.
+- README.md, docs/architecture.md, and docs/mvp.md describe patch proposals as future/human-reviewed only.
+
+Still not implemented:
+
+- No automatic patch generation.
+- No automatic patch application.
+- No branch, commit, push, pull request, or remote modification as product behavior.
+- No PR comment posting.
+- No workflow reruns.
+- No LLM provider calls.
+
+Safety boundary:
+
+- Phase 4 remains proposal-only and guard-first.
+- Patch Guard evaluates diff text only and does not modify files.
+- Unsafe CI-weakening proposals are blocked before any future patch workflow could treat them as viable.
+- Human review remains required for any future patch proposal.
+
+### Completed Phase: Phase 3 Report Delivery Design
 
 Phase 3 is a dry-run report delivery boundary phase.
 

@@ -48,6 +48,14 @@ Phase 3 adds the shape of future pull request comment delivery without posting a
 
 Dry-run and fake delivery results are marked `created: false`. A real posting mode is intentionally unavailable and fails locally. Future PR comment posting must be explicit opt-in work with token handling, permissions, rate limits, and human-review safety documented before use.
 
+## Phase 4 Patch Proposal Guardrails
+
+Phase 4 strengthens Patch Guard for future patch proposals without generating or applying patches. Patch proposals are treated as text for deterministic screening only.
+
+Patch Guard can block proposal patterns that skip tests, focus tests, mark failures as expected, delete tests or workflows, remove quality steps, add CI bypass flags, or add test-skip flags for common ecosystems. It can also mark lint/typecheck suppression and suspicious coverage changes as warnings that need human review.
+
+This keeps the project safe-by-default: guardrails can reject unsafe proposals before they are shown as viable, but CI Doctor still does not modify repositories or remote state.
+
 ## MVP Completion Standard
 
 The MVP is complete when:
@@ -65,3 +73,5 @@ Phase 2B is complete when local and fake-GitHub analysis can opt into bounded lo
 Phase 2C is complete when provider selection defaults to mock, unsupported providers fail locally, model-ready context is deterministic and redacted, and no real LLM API key is required.
 
 Phase 3 is complete when PR comment bodies can be rendered safely, dry-run/fake delivery is testable offline, real posting modes fail locally, and default CLI behavior remains no posting.
+
+Phase 4 is complete when expanded Patch Guard rules and proposal-only summaries are covered by offline tests, unsafe CI-weakening proposals are blocked, safe changes are allowed, and no patch is generated or applied automatically.
