@@ -10,7 +10,7 @@ The local workflow reads:
 
 It prints a markdown or JSON diagnosis report. This is enough to validate the core product loop: redact, parse, build context, diagnose, and report.
 
-The GitHub Action keeps that same loop but uses read-only GitHub ingestion for failed workflow jobs and writes the Markdown report to GitHub Actions Step Summary by default.
+The GitHub Action keeps that same loop but uses GitHub ingestion for failed workflow jobs and writes the Markdown report to GitHub Actions Step Summary by default. PR comments require explicit `delivery=pr-comment` opt-in.
 
 ## Why Local-first
 
@@ -36,6 +36,7 @@ Included:
 - dry-run/fake delivery boundaries
 - Patch Guard unsafe diff detection
 - safe GitHub Action diagnose mode for Step Summary reports
+- explicit safe GitHub Action PR comment upsert with a fixed marker
 - dry-run GitHub Action command preview
 
 Excluded:
@@ -43,9 +44,9 @@ Excluded:
 - real LLM provider calls
 - automatic code repair
 - patch application
-- real PR comment posting
+- PR comment posting by default or from the CLI
 - workflow reruns
-- repository modification
+- repository code, ref, branch, workflow, or PR metadata modification beyond the explicit marked diagnosis comment
 - background workers
 - database storage
 - web dashboard
@@ -87,15 +88,19 @@ Patch Guard is proposal-only. It does not generate, apply, commit, push, or post
 The GitHub Action entrypoint supports:
 
 - `diagnose`: read failed workflow job logs, optionally read a PR diff, run the mock diagnosis provider, and write a Markdown report to Step Summary, stdout, or a local file.
+- `diagnose` with `delivery=pr-comment`: explicitly upsert one marked PR diagnosis comment from the redacted Markdown report, with Step Summary copy/fallback when available.
 - `dry-run`: print a safety summary and command preview without GitHub API calls.
 
 `diagnose` mode is still safe-by-default:
 
 - only the `mock` provider is supported
 - real GitHub access requires an operator-provided `GITHUB_TOKEN`
-- GitHub calls are read-only and isolated in `packages/github-client`
+- GitHub calls are isolated in `packages/github-client`
+- default delivery is `step-summary`; PR comments require explicit `delivery=pr-comment`
+- PR comment delivery uses only issue-comment list/create/update endpoints and a fixed marker
 - missing PR numbers do not fail diagnosis; the report marks the PR diff unavailable
-- PR comments, workflow reruns, branch creation, commits, pushes, and repository modifications are not implemented
+- missing PR numbers for `delivery=pr-comment` fall back to Step Summary when possible and fail clearly without a Step Summary fallback
+- workflow reruns, branch creation, commits, pushes, pull request creation, repository file modifications, and real LLM calls are not implemented
 
 ## Validation Standard
 

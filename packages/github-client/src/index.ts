@@ -20,6 +20,30 @@ export interface FetchPullRequestDiffInput {
   pullNumber: string | number;
 }
 
+export interface ListIssueCommentsInput {
+  repository: GitHubRepositoryRef;
+  issueNumber: string | number;
+}
+
+export interface CreateIssueCommentInput {
+  repository: GitHubRepositoryRef;
+  issueNumber: string | number;
+  body: string;
+}
+
+export interface UpdateIssueCommentInput {
+  repository: GitHubRepositoryRef;
+  commentId: string | number;
+  body: string;
+}
+
+export interface UpsertPullRequestCommentInput {
+  repository: GitHubRepositoryRef;
+  pullNumber: string | number;
+  body: string;
+  marker: string;
+}
+
 export interface ListWorkflowRunJobsInput {
   repository: GitHubRepositoryRef;
   runId: string | number;
@@ -52,6 +76,23 @@ export interface GitHubPullRequestDiffResult {
   diff: string;
 }
 
+export interface GitHubIssueComment {
+  id: number;
+  body: string;
+  htmlUrl?: string;
+  userLogin?: string;
+}
+
+export interface UpsertPullRequestCommentResult {
+  action: "created" | "updated";
+  repository: GitHubRepositoryRef;
+  pullNumber: number;
+  commentId: number;
+  htmlUrl?: string;
+  body: string;
+  marker: string;
+}
+
 export interface DeliverPullRequestCommentInput {
   repository: GitHubRepositoryRef;
   pullNumber: string | number;
@@ -75,7 +116,13 @@ export interface GitHubClient {
   fetchWorkflowRunLogs(input: FetchWorkflowRunLogsInput): Promise<GitHubLogResult>;
   fetchWorkflowJobLog(input: FetchWorkflowJobLogInput): Promise<GitHubLogResult>;
   fetchPullRequestDiff(input: FetchPullRequestDiffInput): Promise<GitHubPullRequestDiffResult>;
+  listIssueComments(input: ListIssueCommentsInput): Promise<GitHubIssueComment[]>;
+  createIssueComment(input: CreateIssueCommentInput): Promise<GitHubIssueComment>;
+  updateIssueComment(input: UpdateIssueCommentInput): Promise<GitHubIssueComment>;
+  upsertPullRequestComment(input: UpsertPullRequestCommentInput): Promise<UpsertPullRequestCommentResult>;
 }
+
+type GitHubHttpMethod = "GET" | "POST" | "PATCH";
 
 export interface FetchResponseLike {
   ok: boolean;
@@ -88,9 +135,10 @@ export interface FetchResponseLike {
 export type FetchLike = (
   url: string,
   init: {
-    method: "GET";
+    method: GitHubHttpMethod;
     redirect: "follow";
     headers: Record<string, string>;
+    body?: string;
   }
 ) => Promise<FetchResponseLike>;
 
@@ -106,6 +154,12 @@ export interface GitHubClientEnvOptions {
   apiVersion?: string;
   fetch?: FetchLike;
 }
+
+type RequestOptions = {
+  method?: GitHubHttpMethod;
+  body?: unknown;
+  errorAction?: "fetch" | "write";
+};
 
 export class GitHubClientError extends Error {
   constructor(message: string) {
@@ -250,10 +304,71 @@ export class GitHubRestClient implements GitHubClient {
     };
   }
 
-  private async requestJson(path: string, label: string): Promise<unknown> {
-    const response = await this.request(path, "application/vnd.github+json");
+  async listIssueComments(input: ListIssueCommentsInput): Promise<GitHubIssueComment[]> {
+    const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+    const perPage = 100;
+    const comments: GitHubIssueComment[] = [];
+    let page = 1;
+
+    while (true) {
+      const response = await this.requestJson(
+        repositoryPath(input.repository, `/issues/${issueNumber}/comments?per_page=${perPage}&page=${page}`),
+        "issue comments"
+      );
+      const parsed = parseIssueCommentsResponse(response);
+      comments.push(...parsed);
+
+      if (parsed.length < perPage) {
+        break;
+      }
+      page += 1;
+    }
+
+    return comments;
+  }
+
+  async createIssueComment(input: CreateIssueCommentInput): Promise<GitHubIssueComment> {
+    const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+    const response = await this.requestJson(
+      repositoryPath(input.repository, `/issues/${issueNumber}/comments`),
+      "issue comment",
+      {
+        method: "POST",
+        body: { body: input.body },
+        errorAction: "write"
+      }
+    );
+
+    return parseIssueComment(response);
+  }
+
+  async updateIssueComment(input: UpdateIssueCommentInput): Promise<GitHubIssueComment> {
+    const commentId = normalizePositiveId(input.commentId, "commentId");
+    const response = await this.requestJson(
+      repositoryPath(input.repository, `/issues/comments/${commentId}`),
+      "issue comment",
+      {
+        method: "PATCH",
+        body: { body: input.body },
+        errorAction: "write"
+      }
+    );
+
+    return parseIssueComment(response);
+  }
+
+  async upsertPullRequestComment(input: UpsertPullRequestCommentInput): Promise<UpsertPullRequestCommentResult> {
+    return upsertPullRequestCommentWithClient(this, input);
+  }
+
+  private async requestJson(
+    path: string,
+    label: string,
+    options: RequestOptions = {}
+  ): Promise<unknown> {
+    const response = await this.request(path, "application/vnd.github+json", options);
     if (!response.ok) {
-      throw await githubApiError(label, response);
+      throw await githubApiError(label, response, options.errorAction);
     }
 
     const text = await response.text();
@@ -280,16 +395,24 @@ export class GitHubRestClient implements GitHubClient {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  private async request(path: string, accept: string): Promise<FetchResponseLike> {
+  private async request(path: string, accept: string, options: RequestOptions = {}): Promise<FetchResponseLike> {
+    const method = options.method ?? "GET";
+    const headers: Record<string, string> = {
+      Accept: accept,
+      Authorization: `Bearer ${this.token}`,
+      "User-Agent": "ci-doctor-agent",
+      "X-GitHub-Api-Version": this.apiVersion
+    };
+    const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+
     return this.fetchImpl(`${this.apiBaseUrl}${path}`, {
-      method: "GET",
+      method,
       redirect: "follow",
-      headers: {
-        Accept: accept,
-        Authorization: `Bearer ${this.token}`,
-        "User-Agent": "ci-doctor-agent",
-        "X-GitHub-Api-Version": this.apiVersion
-      }
+      headers,
+      body
     });
   }
 }
@@ -299,6 +422,8 @@ export interface FakeGitHubClientOptions {
   workflowRunLogs?: Record<string, string> | Map<string, string>;
   workflowJobLogs?: Record<string, string> | Map<string, string>;
   pullRequestDiffs?: Record<string, string> | Map<string, string>;
+  issueComments?: Record<string, GitHubIssueComment[]> | Map<string, GitHubIssueComment[]>;
+  issueCommentWriteError?: string | Error;
 }
 
 export class FakeGitHubClient implements GitHubClient {
@@ -306,12 +431,19 @@ export class FakeGitHubClient implements GitHubClient {
   private readonly workflowRunLogs: Map<string, string>;
   private readonly workflowJobLogs: Map<string, string>;
   private readonly pullRequestDiffs: Map<string, string>;
+  private readonly issueComments: Map<string, GitHubIssueComment[]>;
+  private readonly issueCommentWriteError?: string | Error;
+  private nextIssueCommentId: number;
+  readonly issueCommentWrites: Array<{ action: "created" | "updated"; comment: GitHubIssueComment; key?: string }> = [];
 
   constructor(options: FakeGitHubClientOptions = {}) {
     this.workflowRunJobs = toJobMap(options.workflowRunJobs);
     this.workflowRunLogs = toMap(options.workflowRunLogs);
     this.workflowJobLogs = toMap(options.workflowJobLogs);
     this.pullRequestDiffs = toMap(options.pullRequestDiffs);
+    this.issueComments = toIssueCommentMap(options.issueComments);
+    this.issueCommentWriteError = options.issueCommentWriteError;
+    this.nextIssueCommentId = nextIssueCommentId(this.issueComments);
   }
 
   async listWorkflowRunJobs(input: ListWorkflowRunJobsInput): Promise<GitHubWorkflowJob[]> {
@@ -371,6 +503,62 @@ export class FakeGitHubClient implements GitHubClient {
       diff
     };
   }
+
+  async listIssueComments(input: ListIssueCommentsInput): Promise<GitHubIssueComment[]> {
+    const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+    const key = githubFixtureKey(input.repository, issueNumber);
+    return (this.issueComments.get(key) ?? []).map(cloneIssueComment);
+  }
+
+  async createIssueComment(input: CreateIssueCommentInput): Promise<GitHubIssueComment> {
+    this.throwIssueCommentWriteError();
+    const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+    const key = githubFixtureKey(input.repository, issueNumber);
+    const comment = {
+      id: this.nextIssueCommentId,
+      body: input.body,
+      htmlUrl: `https://github.com/${formatGitHubRepositorySlug(input.repository)}/issues/${issueNumber}#issuecomment-${this.nextIssueCommentId}`
+    };
+    this.nextIssueCommentId += 1;
+
+    const comments = this.issueComments.get(key) ?? [];
+    comments.push(comment);
+    this.issueComments.set(key, comments);
+    this.issueCommentWrites.push({ action: "created", comment: cloneIssueComment(comment), key });
+    return cloneIssueComment(comment);
+  }
+
+  async updateIssueComment(input: UpdateIssueCommentInput): Promise<GitHubIssueComment> {
+    this.throwIssueCommentWriteError();
+    const commentId = normalizePositiveId(input.commentId, "commentId");
+
+    for (const [key, comments] of this.issueComments) {
+      const index = comments.findIndex((comment) => comment.id === commentId);
+      if (index !== -1) {
+        const existing = comments[index] as GitHubIssueComment;
+        const updated = { ...existing, body: input.body };
+        comments[index] = updated;
+        this.issueCommentWrites.push({ action: "updated", comment: cloneIssueComment(updated), key });
+        return cloneIssueComment(updated);
+      }
+    }
+
+    throw new GitHubClientError(`Fake GitHub client has no issue comment with id ${commentId}.`);
+  }
+
+  async upsertPullRequestComment(input: UpsertPullRequestCommentInput): Promise<UpsertPullRequestCommentResult> {
+    return upsertPullRequestCommentWithClient(this, input);
+  }
+
+  private throwIssueCommentWriteError(): void {
+    if (!this.issueCommentWriteError) {
+      return;
+    }
+    if (this.issueCommentWriteError instanceof Error) {
+      throw this.issueCommentWriteError;
+    }
+    throw new GitHubClientError(this.issueCommentWriteError);
+  }
 }
 
 export function createGitHubClientFromEnv(
@@ -408,6 +596,57 @@ export function githubFixtureKey(repository: GitHubRepositoryRef, id: string | n
   return `${formatGitHubRepositorySlug(repository)}#${String(id)}`;
 }
 
+export async function upsertPullRequestCommentWithClient(
+  client: {
+    listIssueComments(input: ListIssueCommentsInput): Promise<GitHubIssueComment[]>;
+    createIssueComment(input: CreateIssueCommentInput): Promise<GitHubIssueComment>;
+    updateIssueComment(input: UpdateIssueCommentInput): Promise<GitHubIssueComment>;
+  },
+  input: UpsertPullRequestCommentInput
+): Promise<UpsertPullRequestCommentResult> {
+  const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+  const marker = input.marker.trim();
+  if (!marker) {
+    throw new GitHubClientError("A non-empty pull request comment marker is required.");
+  }
+
+  const existing = (await client.listIssueComments({ repository: input.repository, issueNumber: pullNumber })).find(
+    (comment) => comment.body.includes(marker)
+  );
+
+  if (existing) {
+    const updated = await client.updateIssueComment({
+      repository: input.repository,
+      commentId: existing.id,
+      body: input.body
+    });
+    return {
+      action: "updated",
+      repository: input.repository,
+      pullNumber,
+      commentId: updated.id,
+      htmlUrl: updated.htmlUrl,
+      body: updated.body,
+      marker
+    };
+  }
+
+  const created = await client.createIssueComment({
+    repository: input.repository,
+    issueNumber: pullNumber,
+    body: input.body
+  });
+  return {
+    action: "created",
+    repository: input.repository,
+    pullNumber,
+    commentId: created.id,
+    htmlUrl: created.htmlUrl,
+    body: created.body,
+    marker
+  };
+}
+
 export function extractWorkflowLogArchiveText(bytes: Uint8Array): string {
   const buffer = Buffer.from(bytes);
   if (!isZipArchive(buffer)) {
@@ -440,12 +679,20 @@ function normalizePositiveId(value: string | number, label: string): number {
   return numberValue;
 }
 
-async function githubApiError(label: string, response: FetchResponseLike): Promise<GitHubClientError> {
+async function githubApiError(
+  label: string,
+  response: FetchResponseLike,
+  action: "fetch" | "write" = "fetch"
+): Promise<GitHubClientError> {
   const statusText = response.statusText ? ` ${response.statusText}` : "";
   const details = await readGitHubErrorDetails(response);
   const detailText = details ? ` Response: ${details}.` : "";
+  const guidance =
+    action === "write"
+      ? "Check repository, selected ids, and pull request comment write permissions."
+      : "Check repository, selected ids, and read permissions.";
   return new GitHubClientError(
-    `Unable to fetch ${label} from GitHub API: ${response.status}${statusText}.${detailText} Check repository, selected ids, and read permissions.`
+    `Unable to ${action} ${label} from GitHub API: ${response.status}${statusText}.${detailText} ${guidance}`
   );
 }
 
@@ -473,6 +720,31 @@ function toJobMap(
 
   const entries = input instanceof Map ? input.entries() : Object.entries(input);
   return new Map(Array.from(entries, ([key, jobs]) => [key, jobs.map((job) => ({ ...job }))]));
+}
+
+function toIssueCommentMap(
+  input: Record<string, GitHubIssueComment[]> | Map<string, GitHubIssueComment[]> | undefined
+): Map<string, GitHubIssueComment[]> {
+  if (!input) {
+    return new Map();
+  }
+
+  const entries = input instanceof Map ? input.entries() : Object.entries(input);
+  return new Map(Array.from(entries, ([key, comments]) => [key, comments.map(cloneIssueComment)]));
+}
+
+function cloneIssueComment(comment: GitHubIssueComment): GitHubIssueComment {
+  return { ...comment };
+}
+
+function nextIssueCommentId(commentsByIssue: Map<string, GitHubIssueComment[]>): number {
+  let maxId = 0;
+  for (const comments of commentsByIssue.values()) {
+    for (const comment of comments) {
+      maxId = Math.max(maxId, comment.id);
+    }
+  }
+  return maxId + 1;
 }
 
 function parseWorkflowJobsResponse(value: unknown): { totalCount: number; jobs: GitHubWorkflowJob[] } {
@@ -506,6 +778,27 @@ function parseWorkflowJob(value: unknown): GitHubWorkflowJob {
     workflowName: typeof value.workflow_name === "string" ? value.workflow_name : undefined,
     startedAt: typeof value.started_at === "string" ? value.started_at : undefined,
     completedAt: typeof value.completed_at === "string" ? value.completed_at : undefined
+  };
+}
+
+function parseIssueCommentsResponse(value: unknown): GitHubIssueComment[] {
+  if (!Array.isArray(value)) {
+    throw new GitHubClientError("GitHub issue comments response did not include a comments array.");
+  }
+
+  return value.map(parseIssueComment);
+}
+
+function parseIssueComment(value: unknown): GitHubIssueComment {
+  if (!isObject(value) || typeof value.id !== "number") {
+    throw new GitHubClientError("GitHub issue comment response was missing id.");
+  }
+
+  return {
+    id: value.id,
+    body: typeof value.body === "string" ? value.body : "",
+    htmlUrl: typeof value.html_url === "string" ? value.html_url : undefined,
+    userLogin: isObject(value.user) && typeof value.user.login === "string" ? value.user.login : undefined
   };
 }
 

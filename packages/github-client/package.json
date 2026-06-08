@@ -1,7 +1,7 @@
 {
   "name": "@ci-doctor/github-client",
   "version": "0.1.0",
-  "description": "Read-only GitHub client and dry-run delivery boundaries for CI Doctor.",
+  "description": "GitHub client for CI Doctor read-only ingestion and explicit PR comment upsert boundaries.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

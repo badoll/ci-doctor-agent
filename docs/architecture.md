@@ -8,10 +8,10 @@ CI Doctor Agent is organized as a small, diagnosis-first TypeScript workspace. T
 4. Build a bounded Failure Context Pack.
 5. Diagnose with the mock provider.
 6. Render a human-readable report.
-7. Deliver it to stdout, a file, or GitHub Actions Step Summary.
+7. Deliver it to stdout, a file, GitHub Actions Step Summary, or an explicit PR comment.
 8. Optionally evaluate diff text with Patch Guard.
 
-The tool is intentionally conservative. It reads logs, diffs, and optional local source snippets; it does not modify repositories or remote state.
+The tool is intentionally conservative. It reads logs, diffs, and optional local source snippets. The only remote write currently implemented is an explicit GitHub Action `delivery=pr-comment` upsert of one marked diagnosis comment.
 
 ## Data Flow
 
@@ -31,7 +31,7 @@ agent-core: deterministic mock diagnosis provider
 reporter: markdown or JSON report
         |
         v
-delivery: stdout, file, or GitHub Actions Step Summary
+delivery: stdout, file, GitHub Actions Step Summary, or explicit PR comment
 ```
 
 Patch Guard is separate from diagnosis:
@@ -56,9 +56,9 @@ Patch Guard evaluates text only. CI Doctor does not generate, apply, commit, or 
 - `packages/agent-core`: diagnosis provider interface, mock provider, provider selection boundary, and model-ready context rendering.
 - `packages/reporter`: markdown report rendering and PR-comment-style body rendering.
 - `packages/patch-guard`: line-based unsafe diff detection and proposal-only guard summaries.
-- `packages/github-client`: read-only GitHub REST client, fake clients for tests, and dry-run/fake delivery boundaries.
+- `packages/github-client`: GitHub REST client, fake clients for tests, read-only ingestion, and the minimal issue-comment upsert boundary for explicit PR comment delivery.
 - `apps/cli`: local file diagnosis and read-only GitHub diagnosis commands.
-- `apps/action`: safe GitHub Action diagnosis runner for failed workflow logs and Step Summary reports.
+- `apps/action`: safe GitHub Action diagnosis runner for failed workflow logs, Step Summary reports, and explicit PR comment delivery.
 
 ## CLI Commands
 
@@ -99,13 +99,14 @@ The client can:
 - fetch workflow job logs
 - fetch workflow run logs
 - fetch pull request diffs
+- list issue comments for a PR
+- create or update one issue comment when the GitHub Action explicitly uses `delivery=pr-comment`
 
 It must not:
 
-- post pull request comments
 - rerun workflows
 - create branches, commits, pull requests, or pushes
-- modify repositories
+- modify repository files, refs, workflows, or PR metadata beyond the single marked diagnosis comment
 
 Tests use fake clients or injected fetch implementations and remain offline.
 
@@ -117,15 +118,15 @@ The provider boundary exists so future real providers can be added behind explic
 
 ## Report Delivery Boundary
 
-The reporter can render markdown reports and a PR-comment-style body from an already redacted markdown report. CLI output stays on stdout. The GitHub Action can write reports to GitHub Actions Step Summary, stdout, or a local file.
+The reporter can render markdown reports and a PR-comment body from an already redacted markdown report. The PR comment body includes `<!-- ci-doctor-agent:diagnosis-report -->`, a safety footer, and a size limit. CLI output stays on stdout. The GitHub Action can write reports to GitHub Actions Step Summary, stdout, a local file, or an explicit PR comment.
 
-There is no real GitHub PR comment POST implementation.
+Real PR comment delivery is idempotent: list issue comments, update the first CI Doctor marker comment when present, otherwise create one.
 
 ## GitHub Action Boundary
 
 `action.yml` points to `apps/action/dist/index.js`. The action supports two modes:
 
-- `diagnose`: read-only GitHub diagnosis that writes a markdown report to Step Summary, stdout, or a file.
+- `diagnose`: GitHub diagnosis that writes a markdown report to Step Summary, stdout, a file, or an explicit marked PR comment.
 - `dry-run`: no GitHub API calls, only a command preview and safety summary.
 
 `diagnose` mode reads:
@@ -138,7 +139,9 @@ There is no real GitHub PR comment POST implementation.
 
 For `workflow_run` events, the action uses `workflow_run.id` as the default run id and tries `workflow_run.pull_requests[0].number` as the default PR number. Explicit inputs override event defaults. If no PR number is available, the action still diagnoses logs and marks the PR diff unavailable.
 
-The action can call only read-only GitHub APIs through `packages/github-client`: list workflow jobs, fetch job logs, and fetch PR diffs. It does not post comments, rerun workflows, call real LLM providers, create branches, push commits, or modify repositories.
+`delivery=pr-comment` is explicit opt-in. It requires a PR number and comment write permission for the issue comments REST endpoints. When `GITHUB_STEP_SUMMARY` is available, the action writes a Step Summary copy before attempting the comment. Missing PR numbers and GitHub write failures fall back to Step Summary when possible; missing PR numbers without a Step Summary fallback fail clearly.
+
+The action can call GitHub APIs only through `packages/github-client`: workflow job/log reads, PR diff reads, and the explicit issue-comment list/create/update upsert. It does not rerun workflows, call real LLM providers, create branches, create pull requests, push commits, or modify repository files.
 
 ## Release Packaging
 

@@ -1,7 +1,7 @@
 {
   "name": "@ci-doctor/reporter",
   "version": "0.1.0",
-  "description": "Markdown and dry-run PR comment rendering for CI Doctor reports.",
+  "description": "Markdown and safe PR comment rendering for CI Doctor reports.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

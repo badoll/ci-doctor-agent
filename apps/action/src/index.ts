@@ -13,10 +13,14 @@ import {
   type GitHubRepositoryRef,
   type GitHubWorkflowJob
 } from "@ci-doctor/github-client";
-import { renderMarkdownReport } from "@ci-doctor/reporter";
+import {
+  PULL_REQUEST_COMMENT_MARKER,
+  renderMarkdownReport,
+  renderPullRequestCommentBody
+} from "@ci-doctor/reporter";
 
 export type ActionMode = "diagnose" | "dry-run";
-export type ActionDelivery = "step-summary" | "stdout" | "file";
+export type ActionDelivery = "step-summary" | "stdout" | "file" | "pr-comment";
 
 export interface ActionInput {
   mode?: string;
@@ -75,11 +79,27 @@ export interface ActionDiagnoseResult {
   workflowJobs: WorkflowJobContext[];
   stepSummaryPath?: string;
   outputFile?: string;
-  created: false;
-  posting: false;
+  prComment?: ActionPrCommentStatus;
+  created: boolean;
+  posting: boolean;
   rerunWorkflows: false;
   modifiesRepository: false;
 }
+
+export type ActionPrCommentStatus =
+  | {
+      attempted: true;
+      posted: true;
+      action: "created" | "updated";
+      commentId: number;
+      htmlUrl?: string;
+    }
+  | {
+      attempted: true;
+      posted: false;
+      unavailableReason: string;
+      fallback: "step-summary";
+    };
 
 export type ActionRunResult =
   | { mode: "dry-run"; summary: ActionDryRunSummary }
@@ -105,6 +125,12 @@ type DiffResult =
       pullNumber?: undefined;
       unavailableReason: string;
     };
+
+type ActionDeliveryResult = {
+  stepSummaryWritten: boolean;
+  outputFileWritten: boolean;
+  prComment?: ActionPrCommentStatus;
+};
 
 export function readActionInput(env: NodeJS.ProcessEnv = process.env): ActionInput {
   return {
@@ -182,6 +208,7 @@ export function buildActionDryRunSummary(
       "Dry-run only: no GitHub API calls are made and no pull request comment is posted.",
       "No workflow is rerun and no branch, commit, pull request, or repository file is modified.",
       "The Action diagnose path uses the deterministic mock provider by default and does not call an LLM provider.",
+      "PR comments are only available in diagnose mode with explicit delivery=pr-comment.",
       "If no PR number is available in diagnose mode, CI Doctor still diagnoses logs and marks the PR diff unavailable."
     ]
   };
@@ -237,6 +264,11 @@ export async function runActionDiagnose(
   if (request.delivery === "file" && !request.outputFile) {
     throw new Error("output-file is required for delivery=file.");
   }
+  if (request.delivery === "pr-comment" && !request.pr && !request.stepSummaryPath) {
+    throw new Error(
+      "delivery=pr-comment requires a PR number. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back."
+    );
+  }
 
   const repository = parseGitHubRepositorySlug(request.repo);
   const pullNumber = request.pr ? parsePositiveInteger(request.pr, "pr") : undefined;
@@ -265,7 +297,14 @@ export async function runActionDiagnose(
     pullNumber: diffResult.pullNumber
   });
 
-  await deliverReport(reportMarkdown, request, options.stdout ?? defaultStdout);
+  const delivery = await deliverReport(
+    reportMarkdown,
+    request,
+    repository,
+    diffResult.pullNumber,
+    githubClient,
+    options.stdout ?? defaultStdout
+  );
 
   return {
     mode: "diagnose",
@@ -280,8 +319,9 @@ export async function runActionDiagnose(
     workflowJobs: logResult.workflowJobs,
     stepSummaryPath: request.stepSummaryPath,
     outputFile: request.outputFile,
-    created: false,
-    posting: false,
+    prComment: delivery.prComment,
+    created: delivery.prComment?.posted === true && delivery.prComment.action === "created",
+    posting: Boolean(delivery.prComment?.posted),
     rerunWorkflows: false,
     modifiesRepository: false
   };
@@ -425,7 +465,8 @@ function renderActionReport(
 ## GitHub Action Notes
 - Delivery: ${formatDelivery(metadata.delivery)}
 - Pull Request Diff: ${formatDiffStatus(metadata)}
-- Safety: no pull request comment was posted, no workflow was rerun, and no repository files were modified.
+- Pull Request Comment: ${formatPullRequestCommentIntent(metadata)}
+- Safety: no workflow was rerun, no branch, commit, pull request, or push was created, and no repository files were modified.
 `;
 }
 
@@ -439,17 +480,39 @@ function formatDiffStatus(metadata: { pullNumber?: number; diffUnavailableReason
   return "Unavailable.";
 }
 
+function formatPullRequestCommentIntent(metadata: {
+  delivery: ActionDelivery;
+  pullNumber?: number;
+  diffUnavailableReason?: string;
+}): string {
+  if (metadata.delivery !== "pr-comment") {
+    return "Not requested.";
+  }
+  if (metadata.pullNumber === undefined) {
+    return "Requested but unavailable because no PR number was provided.";
+  }
+  return `Requested for #${metadata.pullNumber}; CI Doctor will create or update one marked diagnosis comment.`;
+}
+
 async function deliverReport(
   reportMarkdown: string,
   request: ActionRequest,
+  repository: GitHubRepositoryRef,
+  pullNumber: number | undefined,
+  githubClient: GitHubClient,
   stdout: (message: string) => void
-): Promise<void> {
-  if (request.delivery === "step-summary") {
+): Promise<ActionDeliveryResult> {
+  let stepSummaryWritten = false;
+  let outputFileWritten = false;
+
+  if (request.delivery === "step-summary" || (request.delivery === "pr-comment" && request.stepSummaryPath)) {
     await appendFile(request.stepSummaryPath as string, `${reportMarkdown.trimEnd()}\n`, "utf8");
+    stepSummaryWritten = true;
   }
 
   if (request.delivery === "file") {
     await writeFile(request.outputFile as string, reportMarkdown, "utf8");
+    outputFileWritten = true;
   }
 
   if (request.delivery === "stdout") {
@@ -458,23 +521,119 @@ async function deliverReport(
 
   if (request.outputFile && request.delivery !== "file") {
     await writeFile(request.outputFile, reportMarkdown, "utf8");
+    outputFileWritten = true;
   }
 
-  stdout(buildStatusLine(request));
+  if (request.delivery !== "pr-comment") {
+    stdout(buildStatusLine(request));
+    return { stepSummaryWritten, outputFileWritten };
+  }
+
+  const prComment = await deliverPullRequestComment(reportMarkdown, request, repository, pullNumber, githubClient);
+  if (!prComment.posted && stepSummaryWritten) {
+    await appendFile(
+      request.stepSummaryPath as string,
+      `\n## PR Comment Delivery\nPull Request Comment: Unavailable (${prComment.unavailableReason}). The report was written to GitHub Step Summary instead.\n`,
+      "utf8"
+    );
+  }
+
+  stdout(buildStatusLine(request, prComment));
+  return { stepSummaryWritten, outputFileWritten, prComment };
 }
 
-function buildStatusLine(request: ActionRequest): string {
-  const destination =
-    request.delivery === "step-summary"
-      ? "GitHub Step Summary"
-      : request.delivery === "file"
-        ? request.outputFile ?? "output file"
-        : "stdout";
+async function deliverPullRequestComment(
+  reportMarkdown: string,
+  request: ActionRequest,
+  repository: GitHubRepositoryRef,
+  pullNumber: number | undefined,
+  githubClient: GitHubClient
+): Promise<ActionPrCommentStatus> {
+  if (pullNumber === undefined) {
+    if (request.stepSummaryPath) {
+      return {
+        attempted: true,
+        posted: false,
+        unavailableReason: "no PR number was provided and the workflow event did not include one",
+        fallback: "step-summary"
+      };
+    }
+    throw new Error(
+      "delivery=pr-comment requires a PR number. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back."
+    );
+  }
+
+  try {
+    const result = await githubClient.upsertPullRequestComment({
+      repository,
+      pullNumber,
+      body: renderPullRequestCommentBody(reportMarkdown, {
+        fullReportLocation: fullReportLocation(request)
+      }),
+      marker: PULL_REQUEST_COMMENT_MARKER
+    });
+    return {
+      attempted: true,
+      posted: true,
+      action: result.action,
+      commentId: result.commentId,
+      htmlUrl: result.htmlUrl
+    };
+  } catch (error) {
+    const message = safeStatusMessage(error);
+    if (request.stepSummaryPath) {
+      return {
+        attempted: true,
+        posted: false,
+        unavailableReason: message,
+        fallback: "step-summary"
+      };
+    }
+    throw new Error(`PR comment unavailable: ${message}. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back.`);
+  }
+}
+
+function buildStatusLine(request: ActionRequest, prComment?: ActionPrCommentStatus): string {
+  const destination = formatDeliveryDestination(request, prComment);
   const target = [request.repo, request.runId ? `run ${request.runId}` : undefined, request.jobId ? `job ${request.jobId}` : undefined]
     .filter(Boolean)
     .join(", ");
   const pr = request.pr ? `, PR #${request.pr}` : ", PR diff unavailable";
   return `CI Doctor Action: diagnosis complete; report written to ${destination}${target ? ` for ${target}` : ""}${pr}.`;
+}
+
+function formatDeliveryDestination(request: ActionRequest, prComment?: ActionPrCommentStatus): string {
+  if (request.delivery === "step-summary") {
+    return "GitHub Step Summary";
+  }
+  if (request.delivery === "file") {
+    return request.outputFile ?? "output file";
+  }
+  if (request.delivery === "stdout") {
+    return "stdout";
+  }
+  if (prComment?.posted) {
+    const action = prComment.action === "created" ? "created" : "updated";
+    const copy = request.stepSummaryPath ? " with a GitHub Step Summary copy" : "";
+    return `PR comment ${action}${copy}`;
+  }
+
+  const fallback = request.stepSummaryPath ? "GitHub Step Summary fallback" : "no fallback";
+  const reason = prComment ? ` (${prComment.unavailableReason})` : "";
+  return `${fallback}; PR comment unavailable${reason}`;
+}
+
+function fullReportLocation(request: ActionRequest): string {
+  if (request.stepSummaryPath && request.outputFile) {
+    return "the GitHub Actions Step Summary or configured output-file";
+  }
+  if (request.stepSummaryPath) {
+    return "the GitHub Actions Step Summary";
+  }
+  if (request.outputFile) {
+    return "the configured output-file";
+  }
+  return "the GitHub Actions Step Summary or configured output-file when available";
 }
 
 function buildCommandPreview(request: ActionRequest): string {
@@ -513,11 +672,11 @@ function normalizeMode(value: string): ActionMode {
 
 function normalizeDelivery(value: string): ActionDelivery {
   const normalized = value.trim().toLowerCase();
-  if (normalized === "step-summary" || normalized === "stdout" || normalized === "file") {
+  if (normalized === "step-summary" || normalized === "stdout" || normalized === "file" || normalized === "pr-comment") {
     return normalized;
   }
   throw new Error(
-    `GitHub Action delivery "${normalized}" is not supported. Use step-summary, stdout, or file; PR comments and workflow reruns are not available.`
+    `GitHub Action delivery "${normalized}" is not supported. Use step-summary, stdout, file, or pr-comment. PR comments require explicit delivery=pr-comment; workflow reruns are not available.`
   );
 }
 
@@ -572,6 +731,15 @@ function formatDelivery(value: ActionDelivery): string {
     .split("-")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function safeStatusMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/giu, "Bearer [REDACTED]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]+\b/gu, "[REDACTED]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9_]+\b/gu, "[REDACTED]")
+    .replace(/\b(token|api_key|password)=([^\s]+)/giu, "$1=[REDACTED]");
 }
 
 function defaultStdout(message: string): void {

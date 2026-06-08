@@ -2,6 +2,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeGitHubClient, githubFixtureKey } from "@ci-doctor/github-client";
+import { PULL_REQUEST_COMMENT_MARKER } from "@ci-doctor/reporter";
 import { describe, expect, it } from "vitest";
 import {
   buildActionDryRunSummary,
@@ -14,6 +15,15 @@ import {
 
 describe("GitHub Action safe diagnose boundary", () => {
   const repository = { owner: "octo-org", repo: "octo-repo" };
+
+  it("defaults to step-summary delivery", () => {
+    expect(buildActionRequest({}, { GITHUB_STEP_SUMMARY: "/tmp/summary.md" })).toEqual(
+      expect.objectContaining({
+        delivery: "step-summary",
+        provider: "mock"
+      })
+    );
+  });
 
   it("reads GitHub Action INPUT values and safe defaults", () => {
     const input = readActionInput({
@@ -48,6 +58,14 @@ describe("GitHub Action safe diagnose boundary", () => {
         repo: "octo-org/octo-repo",
         runId: "123",
         pr: "456"
+      })
+    );
+  });
+
+  it("accepts explicit pr-comment delivery only by name", () => {
+    expect(buildActionRequest({ delivery: "pr-comment" }, { GITHUB_STEP_SUMMARY: "/tmp/summary.md" })).toEqual(
+      expect.objectContaining({
+        delivery: "pr-comment"
       })
     );
   });
@@ -223,10 +241,242 @@ token=raw-secret-value`
     expect(summary).toContain("Pull Request: #456");
     expect(summary).toContain("Changed Files: tests/test_auth.py");
     expect(summary).toContain("Pull Request Diff: Loaded for #456.");
-    expect(summary).toContain("Safety: no pull request comment was posted");
+    expect(summary).toContain("Pull Request Comment: Not requested.");
+    expect(summary).toContain("Safety: no workflow was rerun");
     expect(summary).not.toContain("raw-secret-value");
     expect(stdout.join("\n")).toContain("diagnosis complete; report written to GitHub Step Summary");
     expect(stdout.join("\n")).not.toContain("# CI Doctor Report");
+  });
+
+  it("creates one marked PR comment when delivery=pr-comment is explicit", async () => {
+    const dir = await createTempDir();
+    const summaryPath = join(dir, "step-summary.md");
+    await writeFile(summaryPath, "", "utf8");
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 101, runId: 123, name: "test", status: "completed", conclusion: "failure" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 101)]: `FAILED tests/test_auth.py::test_login - AssertionError
+token=raw-secret-value`
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/tests/test_auth.py b/tests/test_auth.py\n+new"
+      }
+    });
+    const stdout: string[] = [];
+
+    const result = await runAction(
+      {
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_RUN_ID: "123",
+        INPUT_PR: "456",
+        GITHUB_STEP_SUMMARY: summaryPath
+      },
+      {
+        githubClient: client,
+        stdout: (message) => stdout.push(message)
+      }
+    );
+    const summary = await readFile(summaryPath, "utf8");
+    const comments = await client.listIssueComments({ repository, issueNumber: 456 });
+
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        delivery: "pr-comment",
+        posting: true,
+        created: true,
+        rerunWorkflows: false,
+        modifiesRepository: false,
+        prComment: expect.objectContaining({
+          posted: true,
+          action: "created",
+          commentId: 1
+        })
+      })
+    );
+    expect(client.issueCommentWrites).toEqual([
+      expect.objectContaining({
+        action: "created",
+        comment: expect.objectContaining({ body: expect.stringContaining(PULL_REQUEST_COMMENT_MARKER) })
+      })
+    ]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.body).toContain(PULL_REQUEST_COMMENT_MARKER);
+    expect(comments[0]?.body).toContain("# CI Doctor Report");
+    expect(comments[0]?.body).not.toContain("raw-secret-value");
+    expect(summary).toContain("Pull Request Comment: Requested for #456");
+    expect(stdout.join("\n")).toContain("PR comment created with a GitHub Step Summary copy");
+    expect(stdout.join("\n")).not.toContain("# CI Doctor Report");
+  });
+
+  it("updates an existing marked PR comment instead of creating duplicates", async () => {
+    const dir = await createTempDir();
+    const summaryPath = join(dir, "step-summary.md");
+    await writeFile(summaryPath, "", "utf8");
+    const client = new FakeGitHubClient({
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 777)]: "FAILED tests/test_auth.py::test_login - AssertionError"
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/tests/test_auth.py b/tests/test_auth.py\n+new"
+      },
+      issueComments: {
+        [githubFixtureKey(repository, 456)]: [
+          { id: 20, body: "Human review note" },
+          { id: 21, body: `${PULL_REQUEST_COMMENT_MARKER}\n\nold report` }
+        ]
+      }
+    });
+
+    const result = await runAction(
+      {
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_JOB_ID: "777",
+        INPUT_PR: "456",
+        GITHUB_STEP_SUMMARY: summaryPath
+      },
+      { githubClient: client, stdout: () => undefined }
+    );
+    const comments = await client.listIssueComments({ repository, issueNumber: 456 });
+
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        posting: true,
+        created: false,
+        prComment: expect.objectContaining({
+          posted: true,
+          action: "updated",
+          commentId: 21
+        })
+      })
+    );
+    expect(client.issueCommentWrites).toEqual([
+      expect.objectContaining({
+        action: "updated",
+        comment: expect.objectContaining({ id: 21, body: expect.stringContaining("# CI Doctor Report") })
+      })
+    ]);
+    expect(comments).toHaveLength(2);
+    expect(comments[0]?.body).toBe("Human review note");
+    expect(comments[1]?.body).toContain(PULL_REQUEST_COMMENT_MARKER);
+    expect(comments[1]?.body).not.toContain("old report");
+  });
+
+  it("falls back to Step Summary when delivery=pr-comment has no PR number", async () => {
+    const dir = await createTempDir();
+    const summaryPath = join(dir, "step-summary.md");
+    await writeFile(summaryPath, "", "utf8");
+    const client = new FakeGitHubClient({
+      workflowRunJobs: {
+        [githubFixtureKey(repository, 123)]: [
+          { id: 101, runId: 123, name: "test", status: "completed", conclusion: "failure" }
+        ]
+      },
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 101)]: "FAILED tests/test_auth.py::test_login - AssertionError"
+      }
+    });
+    const stdout: string[] = [];
+
+    const result = await runAction(
+      {
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_RUN_ID: "123",
+        GITHUB_STEP_SUMMARY: summaryPath
+      },
+      {
+        githubClient: client,
+        stdout: (message) => stdout.push(message)
+      }
+    );
+    const summary = await readFile(summaryPath, "utf8");
+
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        delivery: "pr-comment",
+        posting: false,
+        created: false,
+        diffAvailable: false,
+        prComment: expect.objectContaining({
+          posted: false,
+          fallback: "step-summary"
+        })
+      })
+    );
+    expect(client.issueCommentWrites).toEqual([]);
+    expect(summary).toContain("Pull Request Comment: Requested but unavailable");
+    expect(summary).toContain("PR Comment Delivery");
+    expect(stdout.join("\n")).toContain("PR comment unavailable");
+    expect(stdout.join("\n")).toContain("GitHub Step Summary fallback");
+  });
+
+  it("fails clearly when delivery=pr-comment has no PR number and no Step Summary fallback", async () => {
+    await expect(
+      runAction({
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_RUN_ID: "123"
+      })
+    ).rejects.toThrow("delivery=pr-comment requires a PR number");
+  });
+
+  it("falls back to Step Summary when PR comment writing is unavailable", async () => {
+    const dir = await createTempDir();
+    const summaryPath = join(dir, "step-summary.md");
+    await writeFile(summaryPath, "", "utf8");
+    const client = new FakeGitHubClient({
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 777)]: "FAILED tests/test_auth.py::test_login - AssertionError"
+      },
+      pullRequestDiffs: {
+        [githubFixtureKey(repository, 456)]: "diff --git a/tests/test_auth.py b/tests/test_auth.py\n+new"
+      },
+      issueCommentWriteError: "Resource not accessible by integration for token=ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    });
+    const stdout: string[] = [];
+
+    const result = await runAction(
+      {
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_JOB_ID: "777",
+        INPUT_PR: "456",
+        GITHUB_STEP_SUMMARY: summaryPath
+      },
+      {
+        githubClient: client,
+        stdout: (message) => stdout.push(message)
+      }
+    );
+    const summary = await readFile(summaryPath, "utf8");
+
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        posting: false,
+        created: false,
+        prComment: expect.objectContaining({
+          posted: false,
+          fallback: "step-summary",
+          unavailableReason: expect.stringContaining("Resource not accessible by integration")
+        })
+      })
+    );
+    expect(client.issueCommentWrites).toEqual([]);
+    expect(summary).toContain("Pull Request Comment: Unavailable");
+    expect(summary).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz1234567890");
+    expect(stdout.join("\n")).toContain("PR comment unavailable");
+    expect(stdout.join("\n")).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz1234567890");
   });
 
   it("continues with log diagnosis when no PR number is available and writes an optional output file", async () => {
@@ -319,8 +569,8 @@ token=raw-secret-value`
         GITHUB_STEP_SUMMARY: "/tmp/summary.md"
       })
     ).rejects.toThrow('GitHub Action provider "openai" is not supported');
-    expect(() => buildActionRequest({ delivery: "post-comment" })).toThrow("PR comments");
-    expect(() => buildActionRequest({ deliveryMode: "post" })).toThrow("PR comments");
+    expect(() => buildActionRequest({ delivery: "post-comment" })).toThrow("explicit delivery=pr-comment");
+    expect(() => buildActionRequest({ deliveryMode: "post" })).toThrow("explicit delivery=pr-comment");
     expect(() => buildActionRequest({ runId: "123", jobId: "777" })).toThrow("Provide at most one");
   });
 });

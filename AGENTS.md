@@ -18,16 +18,16 @@ Implemented:
 - dry-run/fake PR comment delivery boundaries
 - Patch Guard checks for unsafe diff patterns
 - safe GitHub Action diagnose mode that writes to GitHub Actions Step Summary
+- explicit safe GitHub Action PR comment delivery with marker-based idempotent upsert
 - dry-run GitHub Action command preview
 
 Not implemented:
 
 - real LLM provider calls
 - automatic patch generation or application
-- real PR comment posting
 - workflow reruns
-- branch, commit, push, pull request, or remote repository modification as product behavior
-- non-dry-run PR comment posting or workflow reruns from the GitHub Action
+- branch, commit, push, pull request creation, repository file changes, or ref modification as product behavior
+- non-opt-in PR comment posting or workflow reruns from the GitHub Action
 
 ## Safety Rules
 
@@ -35,11 +35,11 @@ Not implemented:
 - Do not require API keys for build, test, typecheck, lint, local fixture diagnosis, or mock provider diagnosis.
 - Keep tests offline and deterministic.
 - Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
-- Do not post comments, rerun workflows, push branches, create PRs, or modify remote repositories.
+- Do not post comments except the explicit Action `delivery=pr-comment` marker upsert; do not rerun workflows, push branches, create PRs, modify repository files, or update refs.
 - Do not generate or apply business-code patches as product behavior.
 - Keep GitHub network calls isolated in `packages/github-client`.
-- Real GitHub analysis must remain read-only and require explicit operator-provided `GITHUB_TOKEN`.
-- The GitHub Action path may diagnose with read-only GitHub APIs and write Step Summary/stdout/file reports only. It must not post comments, rerun workflows, call real LLM providers, or modify repositories.
+- Real GitHub analysis must require explicit operator-provided `GITHUB_TOKEN`; only the Action `delivery=pr-comment` path may perform issue-comment list/create/update.
+- The GitHub Action path may diagnose with GitHub APIs and write Step Summary/stdout/file reports, plus an explicit marked PR comment. It must not rerun workflows, call real LLM providers, create branches, create PRs, push commits, or modify repository files.
 
 ## Required Local Validation
 
@@ -76,9 +76,9 @@ pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider op
 - `packages/agent-core`: provider interface, mock provider, provider selection boundary, and model-ready context rendering.
 - `packages/reporter`: markdown report and PR-comment-style rendering.
 - `packages/patch-guard`: heuristic unsafe diff detection and proposal-only guard summaries.
-- `packages/github-client`: read-only GitHub REST client, fake clients, and dry-run/fake PR comment boundaries.
+- `packages/github-client`: GitHub REST client, fake clients, read-only ingestion, and explicit issue-comment upsert boundaries.
 - `apps/cli`: local and read-only GitHub diagnosis CLI.
-- `apps/action`: safe read-only GitHub Action diagnosis runner and dry-run preview.
+- `apps/action`: safe GitHub Action diagnosis runner, explicit PR comment delivery, and dry-run preview.
 
 ## Engineering Style
 

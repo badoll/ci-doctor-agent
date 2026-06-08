@@ -1,7 +1,7 @@
 {
   "name": "@ci-doctor/action",
   "version": "0.1.0",
-  "description": "Safe GitHub Action entrypoint for read-only CI Doctor diagnosis.",
+  "description": "Safe GitHub Action entrypoint for CI Doctor diagnosis and explicit PR comment delivery.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist-tsc/index.d.ts",

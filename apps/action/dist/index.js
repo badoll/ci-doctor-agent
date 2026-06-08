@@ -27,7 +27,7 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
   const { createDiagnosisProvider } = __require("packages/agent-core/dist/index.js");
   const { buildFailureContextPack, buildRepositoryContext } = __require("packages/context-builder/dist/index.js");
   const { createGitHubClientFromEnv, formatGitHubRepositorySlug, isFailedWorkflowJob, parseGitHubRepositorySlug } = __require("packages/github-client/dist/index.js");
-  const { renderMarkdownReport } = __require("packages/reporter/dist/index.js");
+  const { PULL_REQUEST_COMMENT_MARKER, renderMarkdownReport, renderPullRequestCommentBody } = __require("packages/reporter/dist/index.js");
   function readActionInput(env = process.env) {
       return {
           mode: readInput(env, "mode"),
@@ -86,6 +86,7 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
               "Dry-run only: no GitHub API calls are made and no pull request comment is posted.",
               "No workflow is rerun and no branch, commit, pull request, or repository file is modified.",
               "The Action diagnose path uses the deterministic mock provider by default and does not call an LLM provider.",
+              "PR comments are only available in diagnose mode with explicit delivery=pr-comment.",
               "If no PR number is available in diagnose mode, CI Doctor still diagnoses logs and marks the PR diff unavailable."
           ]
       };
@@ -124,6 +125,9 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
       if (request.delivery === "file" && !request.outputFile) {
           throw new Error("output-file is required for delivery=file.");
       }
+      if (request.delivery === "pr-comment" && !request.pr && !request.stepSummaryPath) {
+          throw new Error("delivery=pr-comment requires a PR number. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back.");
+      }
       const repository = parseGitHubRepositorySlug(request.repo);
       const pullNumber = request.pr ? parsePositiveInteger(request.pr, "pr") : undefined;
       const githubClient = options.githubClient ?? createGitHubClientFromEnv(env);
@@ -150,7 +154,7 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
           diffUnavailableReason: diffResult.unavailableReason,
           pullNumber: diffResult.pullNumber
       });
-      await deliverReport(reportMarkdown, request, options.stdout ?? defaultStdout);
+      const delivery = await deliverReport(reportMarkdown, request, repository, diffResult.pullNumber, githubClient, options.stdout ?? defaultStdout);
       return {
           mode: "diagnose",
           provider: "mock",
@@ -164,8 +168,9 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
           workflowJobs: logResult.workflowJobs,
           stepSummaryPath: request.stepSummaryPath,
           outputFile: request.outputFile,
-          created: false,
-          posting: false,
+          prComment: delivery.prComment,
+          created: delivery.prComment?.posted === true && delivery.prComment.action === "created",
+          posting: Boolean(delivery.prComment?.posted),
           rerunWorkflows: false,
           modifiesRepository: false
       };
@@ -270,7 +275,8 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
   ## GitHub Action Notes
   - Delivery: ${formatDelivery(metadata.delivery)}
   - Pull Request Diff: ${formatDiffStatus(metadata)}
-  - Safety: no pull request comment was posted, no workflow was rerun, and no repository files were modified.
+  - Pull Request Comment: ${formatPullRequestCommentIntent(metadata)}
+  - Safety: no workflow was rerun, no branch, commit, pull request, or push was created, and no repository files were modified.
   `;
   }
   function formatDiffStatus(metadata) {
@@ -282,32 +288,124 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
       }
       return "Unavailable.";
   }
-  async function deliverReport(reportMarkdown, request, stdout) {
-      if (request.delivery === "step-summary") {
+  function formatPullRequestCommentIntent(metadata) {
+      if (metadata.delivery !== "pr-comment") {
+          return "Not requested.";
+      }
+      if (metadata.pullNumber === undefined) {
+          return "Requested but unavailable because no PR number was provided.";
+      }
+      return `Requested for #${metadata.pullNumber}; CI Doctor will create or update one marked diagnosis comment.`;
+  }
+  async function deliverReport(reportMarkdown, request, repository, pullNumber, githubClient, stdout) {
+      let stepSummaryWritten = false;
+      let outputFileWritten = false;
+      if (request.delivery === "step-summary" || (request.delivery === "pr-comment" && request.stepSummaryPath)) {
           await appendFile(request.stepSummaryPath, `${reportMarkdown.trimEnd()}\n`, "utf8");
+          stepSummaryWritten = true;
       }
       if (request.delivery === "file") {
           await writeFile(request.outputFile, reportMarkdown, "utf8");
+          outputFileWritten = true;
       }
       if (request.delivery === "stdout") {
           stdout(reportMarkdown.trimEnd());
       }
       if (request.outputFile && request.delivery !== "file") {
           await writeFile(request.outputFile, reportMarkdown, "utf8");
+          outputFileWritten = true;
       }
-      stdout(buildStatusLine(request));
+      if (request.delivery !== "pr-comment") {
+          stdout(buildStatusLine(request));
+          return { stepSummaryWritten, outputFileWritten };
+      }
+      const prComment = await deliverPullRequestComment(reportMarkdown, request, repository, pullNumber, githubClient);
+      if (!prComment.posted && stepSummaryWritten) {
+          await appendFile(request.stepSummaryPath, `\n## PR Comment Delivery\nPull Request Comment: Unavailable (${prComment.unavailableReason}). The report was written to GitHub Step Summary instead.\n`, "utf8");
+      }
+      stdout(buildStatusLine(request, prComment));
+      return { stepSummaryWritten, outputFileWritten, prComment };
   }
-  function buildStatusLine(request) {
-      const destination = request.delivery === "step-summary"
-          ? "GitHub Step Summary"
-          : request.delivery === "file"
-              ? request.outputFile ?? "output file"
-              : "stdout";
+  async function deliverPullRequestComment(reportMarkdown, request, repository, pullNumber, githubClient) {
+      if (pullNumber === undefined) {
+          if (request.stepSummaryPath) {
+              return {
+                  attempted: true,
+                  posted: false,
+                  unavailableReason: "no PR number was provided and the workflow event did not include one",
+                  fallback: "step-summary"
+              };
+          }
+          throw new Error("delivery=pr-comment requires a PR number. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back.");
+      }
+      try {
+          const result = await githubClient.upsertPullRequestComment({
+              repository,
+              pullNumber,
+              body: renderPullRequestCommentBody(reportMarkdown, {
+                  fullReportLocation: fullReportLocation(request)
+              }),
+              marker: PULL_REQUEST_COMMENT_MARKER
+          });
+          return {
+              attempted: true,
+              posted: true,
+              action: result.action,
+              commentId: result.commentId,
+              htmlUrl: result.htmlUrl
+          };
+      }
+      catch (error) {
+          const message = safeStatusMessage(error);
+          if (request.stepSummaryPath) {
+              return {
+                  attempted: true,
+                  posted: false,
+                  unavailableReason: message,
+                  fallback: "step-summary"
+              };
+          }
+          throw new Error(`PR comment unavailable: ${message}. GITHUB_STEP_SUMMARY is unavailable, so CI Doctor cannot safely fall back.`);
+      }
+  }
+  function buildStatusLine(request, prComment) {
+      const destination = formatDeliveryDestination(request, prComment);
       const target = [request.repo, request.runId ? `run ${request.runId}` : undefined, request.jobId ? `job ${request.jobId}` : undefined]
           .filter(Boolean)
           .join(", ");
       const pr = request.pr ? `, PR #${request.pr}` : ", PR diff unavailable";
       return `CI Doctor Action: diagnosis complete; report written to ${destination}${target ? ` for ${target}` : ""}${pr}.`;
+  }
+  function formatDeliveryDestination(request, prComment) {
+      if (request.delivery === "step-summary") {
+          return "GitHub Step Summary";
+      }
+      if (request.delivery === "file") {
+          return request.outputFile ?? "output file";
+      }
+      if (request.delivery === "stdout") {
+          return "stdout";
+      }
+      if (prComment?.posted) {
+          const action = prComment.action === "created" ? "created" : "updated";
+          const copy = request.stepSummaryPath ? " with a GitHub Step Summary copy" : "";
+          return `PR comment ${action}${copy}`;
+      }
+      const fallback = request.stepSummaryPath ? "GitHub Step Summary fallback" : "no fallback";
+      const reason = prComment ? ` (${prComment.unavailableReason})` : "";
+      return `${fallback}; PR comment unavailable${reason}`;
+  }
+  function fullReportLocation(request) {
+      if (request.stepSummaryPath && request.outputFile) {
+          return "the GitHub Actions Step Summary or configured output-file";
+      }
+      if (request.stepSummaryPath) {
+          return "the GitHub Actions Step Summary";
+      }
+      if (request.outputFile) {
+          return "the configured output-file";
+      }
+      return "the GitHub Actions Step Summary or configured output-file when available";
   }
   function buildCommandPreview(request) {
       const args = ["pnpm", "ci-doctor", "analyze-github"];
@@ -342,10 +440,10 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
   }
   function normalizeDelivery(value) {
       const normalized = value.trim().toLowerCase();
-      if (normalized === "step-summary" || normalized === "stdout" || normalized === "file") {
+      if (normalized === "step-summary" || normalized === "stdout" || normalized === "file" || normalized === "pr-comment") {
           return normalized;
       }
-      throw new Error(`GitHub Action delivery "${normalized}" is not supported. Use step-summary, stdout, or file; PR comments and workflow reruns are not available.`);
+      throw new Error(`GitHub Action delivery "${normalized}" is not supported. Use step-summary, stdout, file, or pr-comment. PR comments require explicit delivery=pr-comment; workflow reruns are not available.`);
   }
   function normalizeProvider(value) {
       const normalized = value.trim().toLowerCase();
@@ -393,6 +491,14 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
           .split("-")
           .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
           .join(" ");
+  }
+  function safeStatusMessage(error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return message
+          .replace(/Bearer\s+[A-Za-z0-9._-]+/giu, "Bearer [REDACTED]")
+          .replace(/\bgithub_pat_[A-Za-z0-9_]+\b/gu, "[REDACTED]")
+          .replace(/\bgh[pousr]_[A-Za-z0-9_]+\b/gu, "[REDACTED]")
+          .replace(/\b(token|api_key|password)=([^\s]+)/giu, "$1=[REDACTED]");
   }
   function defaultStdout(message) {
       process.stdout.write(`${message}\n`);
@@ -1588,10 +1694,47 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
               diff
           };
       }
-      async requestJson(path, label) {
-          const response = await this.request(path, "application/vnd.github+json");
+      async listIssueComments(input) {
+          const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+          const perPage = 100;
+          const comments = [];
+          let page = 1;
+          while (true) {
+              const response = await this.requestJson(repositoryPath(input.repository, `/issues/${issueNumber}/comments?per_page=${perPage}&page=${page}`), "issue comments");
+              const parsed = parseIssueCommentsResponse(response);
+              comments.push(...parsed);
+              if (parsed.length < perPage) {
+                  break;
+              }
+              page += 1;
+          }
+          return comments;
+      }
+      async createIssueComment(input) {
+          const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+          const response = await this.requestJson(repositoryPath(input.repository, `/issues/${issueNumber}/comments`), "issue comment", {
+              method: "POST",
+              body: { body: input.body },
+              errorAction: "write"
+          });
+          return parseIssueComment(response);
+      }
+      async updateIssueComment(input) {
+          const commentId = normalizePositiveId(input.commentId, "commentId");
+          const response = await this.requestJson(repositoryPath(input.repository, `/issues/comments/${commentId}`), "issue comment", {
+              method: "PATCH",
+              body: { body: input.body },
+              errorAction: "write"
+          });
+          return parseIssueComment(response);
+      }
+      async upsertPullRequestComment(input) {
+          return upsertPullRequestCommentWithClient(this, input);
+      }
+      async requestJson(path, label, options = {}) {
+          const response = await this.request(path, "application/vnd.github+json", options);
           if (!response.ok) {
-              throw await githubApiError(label, response);
+              throw await githubApiError(label, response, options.errorAction);
           }
           const text = await response.text();
           try {
@@ -1615,16 +1758,23 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
           }
           return new Uint8Array(await response.arrayBuffer());
       }
-      async request(path, accept) {
+      async request(path, accept, options = {}) {
+          const method = options.method ?? "GET";
+          const headers = {
+              Accept: accept,
+              Authorization: `Bearer ${this.token}`,
+              "User-Agent": "ci-doctor-agent",
+              "X-GitHub-Api-Version": this.apiVersion
+          };
+          const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+          if (body !== undefined) {
+              headers["Content-Type"] = "application/json";
+          }
           return this.fetchImpl(`${this.apiBaseUrl}${path}`, {
-              method: "GET",
+              method,
               redirect: "follow",
-              headers: {
-                  Accept: accept,
-                  Authorization: `Bearer ${this.token}`,
-                  "User-Agent": "ci-doctor-agent",
-                  "X-GitHub-Api-Version": this.apiVersion
-              }
+              headers,
+              body
           });
       }
   }
@@ -1633,11 +1783,18 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       workflowRunLogs;
       workflowJobLogs;
       pullRequestDiffs;
+      issueComments;
+      issueCommentWriteError;
+      nextIssueCommentId;
+      issueCommentWrites = [];
       constructor(options = {}) {
           this.workflowRunJobs = toJobMap(options.workflowRunJobs);
           this.workflowRunLogs = toMap(options.workflowRunLogs);
           this.workflowJobLogs = toMap(options.workflowJobLogs);
           this.pullRequestDiffs = toMap(options.pullRequestDiffs);
+          this.issueComments = toIssueCommentMap(options.issueComments);
+          this.issueCommentWriteError = options.issueCommentWriteError;
+          this.nextIssueCommentId = nextIssueCommentId(this.issueComments);
       }
       async listWorkflowRunJobs(input) {
           const runId = normalizePositiveId(input.runId, "runId");
@@ -1689,6 +1846,54 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
               diff
           };
       }
+      async listIssueComments(input) {
+          const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+          const key = githubFixtureKey(input.repository, issueNumber);
+          return (this.issueComments.get(key) ?? []).map(cloneIssueComment);
+      }
+      async createIssueComment(input) {
+          this.throwIssueCommentWriteError();
+          const issueNumber = normalizePositiveId(input.issueNumber, "issueNumber");
+          const key = githubFixtureKey(input.repository, issueNumber);
+          const comment = {
+              id: this.nextIssueCommentId,
+              body: input.body,
+              htmlUrl: `https://github.com/${formatGitHubRepositorySlug(input.repository)}/issues/${issueNumber}#issuecomment-${this.nextIssueCommentId}`
+          };
+          this.nextIssueCommentId += 1;
+          const comments = this.issueComments.get(key) ?? [];
+          comments.push(comment);
+          this.issueComments.set(key, comments);
+          this.issueCommentWrites.push({ action: "created", comment: cloneIssueComment(comment), key });
+          return cloneIssueComment(comment);
+      }
+      async updateIssueComment(input) {
+          this.throwIssueCommentWriteError();
+          const commentId = normalizePositiveId(input.commentId, "commentId");
+          for (const [key, comments] of this.issueComments) {
+              const index = comments.findIndex((comment) => comment.id === commentId);
+              if (index !== -1) {
+                  const existing = comments[index];
+                  const updated = { ...existing, body: input.body };
+                  comments[index] = updated;
+                  this.issueCommentWrites.push({ action: "updated", comment: cloneIssueComment(updated), key });
+                  return cloneIssueComment(updated);
+              }
+          }
+          throw new GitHubClientError(`Fake GitHub client has no issue comment with id ${commentId}.`);
+      }
+      async upsertPullRequestComment(input) {
+          return upsertPullRequestCommentWithClient(this, input);
+      }
+      throwIssueCommentWriteError() {
+          if (!this.issueCommentWriteError) {
+              return;
+          }
+          if (this.issueCommentWriteError instanceof Error) {
+              throw this.issueCommentWriteError;
+          }
+          throw new GitHubClientError(this.issueCommentWriteError);
+      }
   }
   function createGitHubClientFromEnv(env = process.env, options = {}) {
       const token = env.GITHUB_TOKEN;
@@ -1716,6 +1921,44 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
   function githubFixtureKey(repository, id) {
       return `${formatGitHubRepositorySlug(repository)}#${String(id)}`;
   }
+  async function upsertPullRequestCommentWithClient(client, input) {
+      const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+      const marker = input.marker.trim();
+      if (!marker) {
+          throw new GitHubClientError("A non-empty pull request comment marker is required.");
+      }
+      const existing = (await client.listIssueComments({ repository: input.repository, issueNumber: pullNumber })).find((comment) => comment.body.includes(marker));
+      if (existing) {
+          const updated = await client.updateIssueComment({
+              repository: input.repository,
+              commentId: existing.id,
+              body: input.body
+          });
+          return {
+              action: "updated",
+              repository: input.repository,
+              pullNumber,
+              commentId: updated.id,
+              htmlUrl: updated.htmlUrl,
+              body: updated.body,
+              marker
+          };
+      }
+      const created = await client.createIssueComment({
+          repository: input.repository,
+          issueNumber: pullNumber,
+          body: input.body
+      });
+      return {
+          action: "created",
+          repository: input.repository,
+          pullNumber,
+          commentId: created.id,
+          htmlUrl: created.htmlUrl,
+          body: created.body,
+          marker
+      };
+  }
   function extractWorkflowLogArchiveText(bytes) {
       const buffer = Buffer.from(bytes);
       if (!isZipArchive(buffer)) {
@@ -1741,11 +1984,14 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       }
       return numberValue;
   }
-  async function githubApiError(label, response) {
+  async function githubApiError(label, response, action = "fetch") {
       const statusText = response.statusText ? ` ${response.statusText}` : "";
       const details = await readGitHubErrorDetails(response);
       const detailText = details ? ` Response: ${details}.` : "";
-      return new GitHubClientError(`Unable to fetch ${label} from GitHub API: ${response.status}${statusText}.${detailText} Check repository, selected ids, and read permissions.`);
+      const guidance = action === "write"
+          ? "Check repository, selected ids, and pull request comment write permissions."
+          : "Check repository, selected ids, and read permissions.";
+      return new GitHubClientError(`Unable to ${action} ${label} from GitHub API: ${response.status}${statusText}.${detailText} ${guidance}`);
   }
   async function defaultFetch(url, init) {
       if (!globalThis.fetch) {
@@ -1765,6 +2011,25 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       }
       const entries = input instanceof Map ? input.entries() : Object.entries(input);
       return new Map(Array.from(entries, ([key, jobs]) => [key, jobs.map((job) => ({ ...job }))]));
+  }
+  function toIssueCommentMap(input) {
+      if (!input) {
+          return new Map();
+      }
+      const entries = input instanceof Map ? input.entries() : Object.entries(input);
+      return new Map(Array.from(entries, ([key, comments]) => [key, comments.map(cloneIssueComment)]));
+  }
+  function cloneIssueComment(comment) {
+      return { ...comment };
+  }
+  function nextIssueCommentId(commentsByIssue) {
+      let maxId = 0;
+      for (const comments of commentsByIssue.values()) {
+          for (const comment of comments) {
+              maxId = Math.max(maxId, comment.id);
+          }
+      }
+      return maxId + 1;
   }
   function parseWorkflowJobsResponse(value) {
       if (!isObject(value) || !Array.isArray(value.jobs)) {
@@ -1793,6 +2058,23 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
           workflowName: typeof value.workflow_name === "string" ? value.workflow_name : undefined,
           startedAt: typeof value.started_at === "string" ? value.started_at : undefined,
           completedAt: typeof value.completed_at === "string" ? value.completed_at : undefined
+      };
+  }
+  function parseIssueCommentsResponse(value) {
+      if (!Array.isArray(value)) {
+          throw new GitHubClientError("GitHub issue comments response did not include a comments array.");
+      }
+      return value.map(parseIssueComment);
+  }
+  function parseIssueComment(value) {
+      if (!isObject(value) || typeof value.id !== "number") {
+          throw new GitHubClientError("GitHub issue comment response was missing id.");
+      }
+      return {
+          id: value.id,
+          body: typeof value.body === "string" ? value.body : "",
+          htmlUrl: typeof value.html_url === "string" ? value.html_url : undefined,
+          userLogin: isObject(value.user) && typeof value.user.login === "string" ? value.user.login : undefined
       };
   }
   function isObject(value) {
@@ -1906,6 +2188,7 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
   exports.parseGitHubRepositorySlug = parseGitHubRepositorySlug;
   exports.formatGitHubRepositorySlug = formatGitHubRepositorySlug;
   exports.githubFixtureKey = githubFixtureKey;
+  exports.upsertPullRequestCommentWithClient = upsertPullRequestCommentWithClient;
   exports.extractWorkflowLogArchiveText = extractWorkflowLogArchiveText;
   exports.isFailedWorkflowJob = isFailedWorkflowJob;
 });
@@ -1915,7 +2198,10 @@ __modules.set("packages/reporter/dist/index.js", (exports) => {
   exports.renderMarkdown = __reexport0.renderMarkdown;
   exports.renderMarkdownReport = __reexport0.renderMarkdownReport;
   const __reexport1 = __require("packages/reporter/dist/pr-comment.js");
+  exports.DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS = __reexport1.DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS;
+  exports.PULL_REQUEST_COMMENT_MARKER = __reexport1.PULL_REQUEST_COMMENT_MARKER;
   exports.renderPullRequestComment = __reexport1.renderPullRequestComment;
+  exports.renderPullRequestCommentBody = __reexport1.renderPullRequestCommentBody;
 });
 
 __modules.set("packages/reporter/dist/markdown.js", (exports) => {
@@ -2046,17 +2332,44 @@ __modules.set("packages/reporter/dist/markdown.js", (exports) => {
 __modules.set("packages/reporter/dist/pr-comment.js", (exports) => {
   const { redactSecrets } = __require("packages/log-parser/dist/index.js");
   const { renderMarkdownReport } = __require("packages/reporter/dist/markdown.js");
+  const PULL_REQUEST_COMMENT_MARKER = "<!-- ci-doctor-agent:diagnosis-report -->";
+  const DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS = 60_000;
   function renderPullRequestComment(report, options = {}) {
       const markdown = renderMarkdownReport(report, options);
-      const body = `<!-- ci-doctor-agent:diagnosis-report -->
+      return renderPullRequestCommentBody(markdown, options);
+  }
+  function renderPullRequestCommentBody(markdownReport, options = {}) {
+      const redactedMarkdown = redactSecrets(markdownReport.trimEnd()).text;
+      const footer = renderFooter();
+      const body = `${PULL_REQUEST_COMMENT_MARKER}
 
-  ${markdown}
+  ${redactedMarkdown}
 
   ---
-  CI Doctor prepared this diagnosis for human review. It did not modify the repository, rerun workflows, or weaken CI.`;
-      return redactSecrets(body).text;
+  ${footer}`;
+      return redactSecrets(limitCommentBody(body, options.maxBodyChars ?? DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS, footer, options)).text;
+  }
+  function renderFooter() {
+      return "CI Doctor prepared this diagnosis for human review. It did not modify the repository, rerun workflows, push commits, create branches, create pull requests, or weaken CI.";
+  }
+  function limitCommentBody(body, maxBodyChars, footer, options) {
+      if (body.length <= maxBodyChars) {
+          return body;
+      }
+      const prefix = `${PULL_REQUEST_COMMENT_MARKER}\n\n`;
+      const location = options.fullReportLocation ?? "the GitHub Actions Step Summary or configured output-file";
+      const truncationNotice = `> Comment truncated to stay within GitHub's comment size limit. See ${location} for the full report.`;
+      const suffix = `\n\n${truncationNotice}\n\n---\n${footer}`;
+      const reportBudget = maxBodyChars - prefix.length - suffix.length;
+      if (reportBudget <= 0) {
+          return `${prefix}${suffix}`.slice(0, maxBodyChars);
+      }
+      return `${prefix}${body.slice(prefix.length, prefix.length + reportBudget).trimEnd()}${suffix}`;
   }
   exports.renderPullRequestComment = renderPullRequestComment;
+  exports.renderPullRequestCommentBody = renderPullRequestCommentBody;
+  exports.PULL_REQUEST_COMMENT_MARKER = PULL_REQUEST_COMMENT_MARKER;
+  exports.DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS = DEFAULT_PULL_REQUEST_COMMENT_MAX_CHARS;
 });
 
 __require("apps/action/dist-tsc/index.js");

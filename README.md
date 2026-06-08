@@ -17,6 +17,7 @@ It is not a generic AI agent framework and it does not automatically fix code. I
 - Read bounded source context from a local checkout
 - Read GitHub Actions job logs and PR diffs through a read-only CLI path
 - Run a safe GitHub Action diagnosis after failed workflows and write the report to GitHub Actions Step Summary
+- Explicitly opt in to one idempotent PR diagnosis comment from the GitHub Action with `delivery=pr-comment`
 - Redact common secrets before context building and report rendering
 - Use a deterministic mock diagnosis provider with no real LLM calls
 - Run Patch Guard checks for future patch proposals that might weaken CI
@@ -31,9 +32,9 @@ The current implementation does not:
 - Call OpenAI, Anthropic, Gemini, or any other real LLM provider
 - Generate or apply business-code patches automatically
 - Create branches, commits, pull requests, or pushes
-- Post real pull request comments
+- Post pull request comments by default or from the CLI
 - Rerun GitHub workflows
-- Modify remote repositories
+- Modify repository files, refs, branches, workflows, or PR metadata beyond the single marked comment when explicitly requested
 - Skip tests, lower coverage, or hide CI failures
 
 ## Install
@@ -157,7 +158,7 @@ pnpm ci-doctor analyze \
 
 ## GitHub Action
 
-The repository includes `action.yml` for safe read-only diagnosis in GitHub Actions. In `diagnose` mode, the Action reads failed workflow job logs and, when a PR number is available, the matching PR diff. It renders the Markdown report to GitHub Actions Step Summary by default.
+The repository includes `action.yml` for safe diagnosis in GitHub Actions. In `diagnose` mode, the Action reads failed workflow job logs and, when a PR number is available, the matching PR diff. It renders the Markdown report to GitHub Actions Step Summary by default.
 
 ```yaml
 name: CI Doctor
@@ -203,7 +204,28 @@ Manual diagnosis with explicit IDs:
     pr: "456"
 ```
 
-If CI Doctor cannot determine a PR number, it still diagnoses the logs, omits the diff, and marks the PR diff unavailable in the report. Supported delivery targets are `step-summary`, `stdout`, and `file`; `output-file` can also write a report copy. The Action does not post PR comments, rerun workflows, create branches, push commits, or modify repository files.
+To explicitly upsert a PR comment, set `delivery: pr-comment` and grant comment write permission. CI Doctor uses the issue comments REST endpoints, so `issues: write` is required for the comment upsert; `pull-requests: read` is still used for PR diff reading. The comment body is rendered from the redacted Markdown report, includes the fixed marker `<!-- ci-doctor-agent:diagnosis-report -->`, and is created or updated idempotently so repeated runs do not spam the PR.
+
+```yaml
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  issues: write
+
+steps:
+  - uses: badoll/ci-doctor-agent@v0.1.0
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    with:
+      mode: diagnose
+      delivery: pr-comment
+      provider: mock
+```
+
+For `delivery=pr-comment`, CI Doctor also writes a Step Summary copy when `GITHUB_STEP_SUMMARY` is available. If no PR number is available, or GitHub refuses the write because of permissions, fork restrictions, 403, or 404 responses, the Action reports that the PR comment is unavailable and safely falls back to Step Summary when possible. If no Step Summary fallback exists for a missing PR number, the Action fails clearly.
+
+Supported delivery targets are `step-summary`, `stdout`, `file`, and explicit `pr-comment`; `output-file` can also write a report copy. The Action does not rerun workflows, create branches, create pull requests, push commits, modify repository files, or call real LLM providers.
 
 Dry-run mode remains available:
 
@@ -267,7 +289,7 @@ packages/
   agent-core/       diagnosis provider boundary and mock provider
   reporter/         markdown and PR-comment-style rendering
   patch-guard/      unsafe diff detection
-  github-client/    read-only GitHub client and fake/dry-run PR comment boundary
+  github-client/    GitHub ingestion and explicit PR comment upsert boundary
 examples/fixtures/  offline logs and diffs for tests and demos
 docs/               architecture and safety notes
 ```

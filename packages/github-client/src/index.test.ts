@@ -17,6 +17,7 @@ import {
 
 describe("GitHub client", () => {
   const repository = { owner: "octo-org", repo: "octo-repo" };
+  const marker = "<!-- ci-doctor-agent:diagnosis-report -->";
 
   it("uses a fake client for offline workflow logs and pull request diffs", async () => {
     const key = githubFixtureKey(repository, 123);
@@ -123,6 +124,60 @@ describe("GitHub client", () => {
     expect(result.diff).toBe(diff);
   });
 
+  it("upserts pull request comments through the minimal issue comments API", async () => {
+    const requests: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+    const fetch: FetchLike = async (url, init) => {
+      requests.push({ url, method: init.method, headers: init.headers, body: init.body });
+      if (init.method === "GET") {
+        return responseFromJson([
+          {
+            id: 12,
+            body: `${marker}\n\nold report`,
+            html_url: "https://github.com/octo-org/octo-repo/issues/456#issuecomment-12",
+            user: { login: "github-actions[bot]" }
+          }
+        ]);
+      }
+      if (init.method === "PATCH") {
+        return responseFromJson({
+          id: 12,
+          body: JSON.parse(init.body as string).body,
+          html_url: "https://github.com/octo-org/octo-repo/issues/456#issuecomment-12"
+        });
+      }
+      throw new Error(`Unexpected ${init.method} request to ${url}`);
+    };
+    const client = new GitHubRestClient({ token: "test-token", fetch });
+
+    const result = await client.upsertPullRequestComment({
+      repository,
+      pullNumber: 456,
+      body: `${marker}\n\nnew report`,
+      marker
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        action: "updated",
+        pullNumber: 456,
+        commentId: 12,
+        body: `${marker}\n\nnew report`
+      })
+    );
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      [
+        "GET",
+        "https://api.github.com/repos/octo-org/octo-repo/issues/456/comments?per_page=100&page=1"
+      ],
+      ["PATCH", "https://api.github.com/repos/octo-org/octo-repo/issues/comments/12"]
+    ]);
+    expect(requests[1]?.headers["Content-Type"]).toBe("application/json");
+    expect(requests[1]?.body).toBe(JSON.stringify({ body: `${marker}\n\nnew report` }));
+    expect(requests.every((request) => request.url.includes("/issues/"))).toBe(true);
+    expect(requests.some((request) => request.url.includes("/actions/runs") || request.url.includes("/git/refs"))).toBe(false);
+    expect(requests.some((request) => request.method === "POST" && request.url.endsWith("/pulls"))).toBe(false);
+  });
+
   it("includes response details in GitHub API errors without exposing the token", async () => {
     const fetch: FetchLike = async () => ({
       ok: false,
@@ -204,6 +259,88 @@ describe("GitHub client", () => {
     expect(result.mode).toBe("fake");
     expect(result.created).toBe(false);
     expect(client.deliveries).toEqual([result]);
+  });
+
+  it("creates a fake pull request comment when no marker exists", async () => {
+    const client = new FakeGitHubClient({
+      issueComments: {
+        [githubFixtureKey(repository, 456)]: [{ id: 9, body: "human comment" }]
+      }
+    });
+
+    const result = await client.upsertPullRequestComment({
+      repository,
+      pullNumber: 456,
+      body: `${marker}\n\nnew report`,
+      marker
+    });
+
+    expect(result.action).toBe("created");
+    expect(result.commentId).toBe(10);
+    expect(client.issueCommentWrites).toEqual([
+      expect.objectContaining({
+        action: "created",
+        comment: expect.objectContaining({ id: 10, body: `${marker}\n\nnew report` })
+      })
+    ]);
+    await expect(client.listIssueComments({ repository, issueNumber: 456 })).resolves.toEqual([
+      { id: 9, body: "human comment" },
+      expect.objectContaining({ id: 10, body: `${marker}\n\nnew report` })
+    ]);
+  });
+
+  it("updates a fake pull request comment when the marker already exists", async () => {
+    const client = new FakeGitHubClient({
+      issueComments: {
+        [githubFixtureKey(repository, 456)]: [
+          { id: 20, body: "human comment" },
+          { id: 21, body: `${marker}\n\nold report` }
+        ]
+      }
+    });
+
+    const result = await client.upsertPullRequestComment({
+      repository,
+      pullNumber: 456,
+      body: `${marker}\n\nupdated report`,
+      marker
+    });
+
+    expect(result.action).toBe("updated");
+    expect(result.commentId).toBe(21);
+    expect(client.issueCommentWrites).toEqual([
+      expect.objectContaining({
+        action: "updated",
+        comment: expect.objectContaining({ id: 21, body: `${marker}\n\nupdated report` })
+      })
+    ]);
+    await expect(client.listIssueComments({ repository, issueNumber: 456 })).resolves.toEqual([
+      { id: 20, body: "human comment" },
+      { id: 21, body: `${marker}\n\nupdated report` }
+    ]);
+  });
+
+  it("surfaces fake pull request comment write permission failures without tokens", async () => {
+    const client = new FakeGitHubClient({
+      issueCommentWriteError: "Resource not accessible by integration"
+    });
+
+    await expect(
+      client.upsertPullRequestComment({
+        repository,
+        pullNumber: 456,
+        body: `${marker}\n\nnew report`,
+        marker
+      })
+    ).rejects.toThrow("Resource not accessible by integration");
+    await expect(
+      client.upsertPullRequestComment({
+        repository,
+        pullNumber: 456,
+        body: `${marker}\n\nnew report`,
+        marker: "   "
+      })
+    ).rejects.toThrow("marker is required");
   });
 
   it("rejects real pull request comment posting modes locally", () => {

@@ -1,14 +1,14 @@
 name: CI Doctor Agent
-description: Safe read-only CI failure diagnosis for GitHub Actions Step Summary.
+description: Safe CI failure diagnosis for GitHub Actions Step Summary or explicit PR comments.
 author: CI Doctor Agent contributors
 
 inputs:
   mode:
-    description: Run a safe read-only diagnosis or print a dry-run command preview. Supported values are diagnose and dry-run.
+    description: Run a safe diagnosis or print a dry-run command preview. Supported values are diagnose and dry-run.
     required: false
     default: diagnose
   delivery:
-    description: Where to write the Markdown report. Supported values are step-summary, stdout, and file. PR comments are not supported.
+    description: Where to write the Markdown report. Supported values are step-summary, stdout, file, and explicit pr-comment.
     required: false
     default: step-summary
   provider:

@@ -17,6 +17,7 @@ CI Doctor Agent 是一个面向 GitHub Actions 失败的安全诊断工具。它
 - 从本地 checkout 读取有边界的源码上下文
 - 只读读取 GitHub Actions job logs 和 PR diff
 - 在失败 workflow 后通过 GitHub Action 执行安全只读诊断，并把报告写入 GitHub Actions Step Summary
+- 在 GitHub Action 中显式设置 `delivery=pr-comment` 时，可幂等 upsert 一条带固定 marker 的 PR 诊断评论
 - 自动脱敏常见 secrets，再构建上下文和渲染报告
 - 使用确定性的 mock diagnosis provider，不调用真实 LLM
 - 提供 Patch Guard，用于检查未来 patch proposal 是否削弱测试、lint、typecheck、build 或 coverage
@@ -31,9 +32,9 @@ CI Doctor Agent 默认保持 diagnosis-first、human-in-the-loop、safe-by-defau
 - 调用 OpenAI、Anthropic、Gemini 或其他真实 LLM provider
 - 自动生成或应用业务代码 patch
 - 创建 branch、commit、pull request 或 push
-- post 真实 PR comment
+- 默认 post PR comment，或从 CLI post PR comment
 - rerun GitHub workflow
-- 修改远程仓库
+- 修改 repository 文件、refs、branches、workflows，或除显式请求的单条 marker 评论以外的 PR metadata
 - 跳过测试、降低 coverage、隐藏 CI 失败
 
 ## 安装
@@ -157,7 +158,7 @@ pnpm ci-doctor analyze \
 
 ## GitHub Action
 
-仓库包含 `action.yml`，用于在 GitHub Actions 中执行安全只读诊断。`diagnose` 模式会读取失败 workflow job logs，并且在能确定 PR number 时读取对应 PR diff。默认会把 Markdown 报告写入 GitHub Actions Step Summary。
+仓库包含 `action.yml`，用于在 GitHub Actions 中执行安全诊断。`diagnose` 模式会读取失败 workflow job logs，并且在能确定 PR number 时读取对应 PR diff。默认会把 Markdown 报告写入 GitHub Actions Step Summary。
 
 ```yaml
 name: CI Doctor
@@ -203,7 +204,28 @@ jobs:
     pr: "456"
 ```
 
-如果 CI Doctor 无法确定 PR number，它仍会诊断 logs，省略 diff，并在报告中说明 PR diff unavailable。支持的交付方式是 `step-summary`、`stdout` 和 `file`；`output-file` 也可以写一份报告副本。Action 不会 post PR comment、不会 rerun workflow、不会创建 branch、不会 push commit，也不会修改仓库文件。
+如需显式 upsert PR comment，设置 `delivery: pr-comment` 并授予 comment 写权限。CI Doctor 使用 issue comments REST endpoints，因此 comment upsert 需要 `issues: write`；读取 PR diff 仍使用 `pull-requests: read`。评论内容来自已经脱敏的 Markdown 报告，带固定 marker `<!-- ci-doctor-agent:diagnosis-report -->`，并且会先查找已有 marker 评论再 update，否则 create，避免重复刷屏。
+
+```yaml
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  issues: write
+
+steps:
+  - uses: badoll/ci-doctor-agent@v0.1.0
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    with:
+      mode: diagnose
+      delivery: pr-comment
+      provider: mock
+```
+
+对于 `delivery=pr-comment`，如果 `GITHUB_STEP_SUMMARY` 可用，CI Doctor 仍会写一份 Step Summary 副本。如果没有 PR number，或 GitHub 因权限、fork PR、403、404 等拒绝写 comment，Action 会明确说明 PR comment unavailable，并在可行时安全降级到 Step Summary。没有 PR number 且没有 Step Summary fallback 时，Action 会明确失败。
+
+支持的交付方式是 `step-summary`、`stdout`、`file` 和显式 `pr-comment`；`output-file` 也可以写一份报告副本。Action 不会 rerun workflow、不会创建 branch、不会创建 pull request、不会 push commit、不会修改仓库文件，也不会调用真实 LLM provider。
 
 dry-run 模式仍然可用：
 
@@ -267,7 +289,7 @@ packages/
   agent-core/       diagnosis provider boundary and mock provider
   reporter/         markdown and PR-comment-style rendering
   patch-guard/      unsafe diff detection
-  github-client/    read-only GitHub client and fake/dry-run PR comment boundary
+  github-client/    GitHub ingestion and explicit PR comment upsert boundary
 examples/fixtures/  offline logs and diffs for tests and demos
 docs/               architecture and safety notes
 ```
