@@ -17,12 +17,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Enable pnpm
         run: |
@@ -50,17 +50,31 @@ jobs:
         run: pnpm lint
 
       - name: Fixture markdown diagnosis
-        run: pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+        run: |
+          pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown > "$RUNNER_TEMP/ci-doctor-report.md"
+          grep -q "# CI Doctor Report" "$RUNNER_TEMP/ci-doctor-report.md"
+          grep -q "Failure Kind: Test" "$RUNNER_TEMP/ci-doctor-report.md"
+          if grep -q "sk-abcdefghijklmnopqrstuvwxyz123456" "$RUNNER_TEMP/ci-doctor-report.md"; then
+            echo "fixture markdown diagnosis exposed a fixture secret"
+            exit 1
+          fi
 
       - name: Fixture JSON diagnosis
-        run: pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+        run: |
+          pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json > "$RUNNER_TEMP/ci-doctor-report.json"
+          REPORT="$RUNNER_TEMP/ci-doctor-report.json" node -e 'const fs = require("node:fs"); const parsed = JSON.parse(fs.readFileSync(process.env.REPORT, "utf8")); if (parsed?.report?.failureKind !== "test") { throw new Error("expected test failure report"); }'
+          if grep -q "sk-abcdefghijklmnopqrstuvwxyz123456" "$RUNNER_TEMP/ci-doctor-report.json"; then
+            echo "fixture JSON diagnosis exposed a fixture secret"
+            exit 1
+          fi
 
       - name: Unsupported provider fails locally
         run: |
-          if pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown; then
+          if pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown > "$RUNNER_TEMP/unsupported-provider.log" 2>&1; then
             echo "unsupported provider unexpectedly succeeded"
             exit 1
           fi
+          grep -q 'Diagnosis provider "openai" is not available' "$RUNNER_TEMP/unsupported-provider.log"
 
       - name: Package smoke
         run: pnpm package-smoke
@@ -76,14 +90,17 @@ jobs:
           INPUT_REPO: owner/repo
           INPUT_RUN_ID: "123"
           INPUT_PR: "456"
-        run: node apps/action/dist/index.js
+        run: |
+          node apps/action/dist/index.js > "$RUNNER_TEMP/action-dry-run.log"
+          grep -q "# CI Doctor Action Dry Run" "$RUNNER_TEMP/action-dry-run.log"
 
       - name: Bundled Action rejects unsupported provider
         env:
           INPUT_MODE: dry-run
           INPUT_PROVIDER: openai
         run: |
-          if node apps/action/dist/index.js; then
+          if node apps/action/dist/index.js > "$RUNNER_TEMP/action-unsupported-provider.log" 2>&1; then
             echo "unsupported Action provider unexpectedly succeeded"
             exit 1
           fi
+          grep -q 'GitHub Action provider "openai" is not supported' "$RUNNER_TEMP/action-unsupported-provider.log"

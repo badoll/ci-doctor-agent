@@ -47,7 +47,7 @@ test -f apps/action/dist/index.js
 
 ```yaml
 runs:
-  using: node20
+  using: node24
   main: apps/action/dist/index.js
 ```
 

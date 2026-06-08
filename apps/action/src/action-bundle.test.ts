@@ -13,7 +13,7 @@ describe("bundled GitHub Action runtime", () => {
     const using = matchYamlValue(actionYaml, "using");
     const main = matchYamlValue(actionYaml, "main");
 
-    expect(using).toBe("node20");
+    expect(using).toBe("node24");
     expect(main).toBe("apps/action/dist/index.js");
     expect(existsSync(resolve(workspaceRoot, main))).toBe(true);
   });
