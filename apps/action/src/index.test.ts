@@ -178,7 +178,7 @@ describe("GitHub Action safe diagnose boundary", () => {
     );
   });
 
-  it("runs fake GitHub diagnosis and writes the full report to Step Summary", async () => {
+  it("uses default Step Summary delivery for fake GitHub diagnosis", async () => {
     const dir = await createTempDir();
     const summaryPath = join(dir, "step-summary.md");
     await writeFile(summaryPath, "", "utf8");
@@ -210,7 +210,6 @@ token=raw-secret-value`
     const result = await runAction(
       {
         INPUT_MODE: "diagnose",
-        INPUT_DELIVERY: "step-summary",
         INPUT_REPO: "octo-org/octo-repo",
         INPUT_RUN_ID: "123",
         INPUT_PR: "456",

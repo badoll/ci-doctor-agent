@@ -160,6 +160,8 @@ pnpm ci-doctor analyze \
 
 仓库包含 `action.yml`，用于在 GitHub Actions 中执行安全诊断。`diagnose` 模式会读取失败 workflow job logs，并且在能确定 PR number 时读取对应 PR diff。默认会把 Markdown 报告写入 GitHub Actions Step Summary。
 
+更完整的发布前 Action 检查清单，包括 permissions、runtime smoke checks 和降级行为，见 [docs/action-release-readiness.md](docs/action-release-readiness.md)。
+
 ```yaml
 name: CI Doctor
 
@@ -227,6 +229,15 @@ steps:
 
 支持的交付方式是 `step-summary`、`stdout`、`file` 和显式 `pr-comment`；`output-file` 也可以写一份报告副本。Action 不会 rerun workflow、不会创建 branch、不会创建 pull request、不会 push commit、不会修改仓库文件，也不会调用真实 LLM provider。
 
+权限摘要：
+
+| Delivery | 所需 permissions |
+| --- | --- |
+| `step-summary` | `actions: read`、`contents: read`、`pull-requests: read` |
+| `pr-comment` | `actions: read`、`contents: read`、`pull-requests: read`、`issues: write` |
+
+fork PR 限制、权限不足、GitHub 403/404 写入响应都会让 PR comment 不可用；只要 Step Summary 可用，CI Doctor 会降级写入 Step Summary，而不会尝试其他远程写操作。
+
 dry-run 模式仍然可用：
 
 ```yaml
@@ -265,6 +276,10 @@ pnpm typecheck
 pnpm lint
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+pnpm test -- apps/action/src/index.test.ts
+pnpm test -- packages/github-client/src/index.test.ts
+pnpm test -- packages/reporter/src/pr-comment.test.ts
+pnpm test -- apps/cli/src/index.test.ts
 pnpm test -- packages/patch-guard/src/index.test.ts
 ```
 

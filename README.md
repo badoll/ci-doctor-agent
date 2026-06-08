@@ -160,6 +160,8 @@ pnpm ci-doctor analyze \
 
 The repository includes `action.yml` for safe diagnosis in GitHub Actions. In `diagnose` mode, the Action reads failed workflow job logs and, when a PR number is available, the matching PR diff. It renders the Markdown report to GitHub Actions Step Summary by default.
 
+For the fuller pre-release Action checklist, including permissions, runtime smoke checks, and fallback behavior, see [docs/action-release-readiness.md](docs/action-release-readiness.md).
+
 ```yaml
 name: CI Doctor
 
@@ -227,6 +229,15 @@ For `delivery=pr-comment`, CI Doctor also writes a Step Summary copy when `GITHU
 
 Supported delivery targets are `step-summary`, `stdout`, `file`, and explicit `pr-comment`; `output-file` can also write a report copy. The Action does not rerun workflows, create branches, create pull requests, push commits, modify repository files, or call real LLM providers.
 
+Permission summary:
+
+| Delivery | Required permissions |
+| --- | --- |
+| `step-summary` | `actions: read`, `contents: read`, `pull-requests: read` |
+| `pr-comment` | `actions: read`, `contents: read`, `pull-requests: read`, `issues: write` |
+
+Fork PR restrictions, insufficient permissions, and GitHub 403/404 write responses make PR comments unavailable; when Step Summary is available, CI Doctor falls back there instead of attempting any other remote write.
+
 Dry-run mode remains available:
 
 ```yaml
@@ -265,6 +276,10 @@ pnpm typecheck
 pnpm lint
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+pnpm test -- apps/action/src/index.test.ts
+pnpm test -- packages/github-client/src/index.test.ts
+pnpm test -- packages/reporter/src/pr-comment.test.ts
+pnpm test -- apps/cli/src/index.test.ts
 pnpm test -- packages/patch-guard/src/index.test.ts
 ```
 
