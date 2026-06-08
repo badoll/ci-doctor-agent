@@ -1,0 +1,89 @@
+name: Full CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-ci:
+    name: Build, test, and package smoke
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.12.1 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare package smoke temp root
+        run: |
+          sudo mkdir -p /private/tmp
+          sudo chmod 1777 /private/tmp
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Fixture markdown diagnosis
+        run: pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+      - name: Fixture JSON diagnosis
+        run: pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+
+      - name: Unsupported provider fails locally
+        run: |
+          if pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown; then
+            echo "unsupported provider unexpectedly succeeded"
+            exit 1
+          fi
+
+      - name: Package smoke
+        run: pnpm package-smoke
+
+      - name: Action runtime exists
+        run: test -f apps/action/dist/index.js
+
+      - name: Bundled Action dry-run starts
+        env:
+          INPUT_MODE: dry-run
+          INPUT_DELIVERY: stdout
+          INPUT_PROVIDER: mock
+          INPUT_REPO: owner/repo
+          INPUT_RUN_ID: "123"
+          INPUT_PR: "456"
+        run: node apps/action/dist/index.js
+
+      - name: Bundled Action rejects unsupported provider
+        env:
+          INPUT_MODE: dry-run
+          INPUT_PROVIDER: openai
+        run: |
+          if node apps/action/dist/index.js; then
+            echo "unsupported Action provider unexpectedly succeeded"
+            exit 1
+          fi

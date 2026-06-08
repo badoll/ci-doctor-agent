@@ -143,7 +143,7 @@ Repository resolution is explicit `repo` input, then `GITHUB_REPOSITORY`, then e
 
 The action can call GitHub APIs only through `packages/github-client`: workflow job/log reads, PR diff reads, and the explicit issue-comment list/create/update upsert. It does not rerun workflows, call real LLM providers, create branches, create pull requests, push commits, or modify repository files.
 
-## Release Packaging
+## Build Artifacts
 
 The monorepo root remains `private: true`. The preview CLI package is `@ci-doctor/cli`, which exposes the `ci-doctor` bin from `apps/cli/dist/index.js`.
 
