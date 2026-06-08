@@ -1,4 +1,4 @@
-# Phase 1 MVP
+# MVP and Release Readiness
 
 Phase 1 is offline-first because the project needs a small, inspectable foundation before adding external systems. A developer should be able to install dependencies, run tests, and diagnose fixture failures without tokens, secrets, network calls during tests, or hosted services.
 
@@ -56,6 +56,27 @@ Patch Guard can block proposal patterns that skip tests, focus tests, mark failu
 
 This keeps the project safe-by-default: guardrails can reject unsafe proposals before they are shown as viable, but CI Doctor still does not modify repositories or remote state.
 
+## Pre-release Hardening
+
+The release-preview hardening phase focuses on making the completed local tool usable and packageable without changing the safety boundary.
+
+Included in this phase:
+
+- CLI help, invalid-argument, unreadable-file, unsupported-provider, and JSON output coverage
+- package metadata and `files` lists for workspace package pack checks
+- a root `action.yml` and `apps/action` dry-run runner
+- documentation that consistently describes current capabilities and non-capabilities
+
+The GitHub Action dry-run runner prints a summary and command preview only. It does not fetch logs, post comments, rerun workflows, call LLM providers, create branches, commit changes, or modify repositories.
+
+The monorepo root remains private. Release validation uses a local package artifact check such as:
+
+```sh
+pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+```
+
+This command creates a local tarball only and is not a publish step.
+
 ## MVP Completion Standard
 
 The MVP is complete when:
@@ -75,3 +96,5 @@ Phase 2C is complete when provider selection defaults to mock, unsupported provi
 Phase 3 is complete when PR comment bodies can be rendered safely, dry-run/fake delivery is testable offline, real posting modes fail locally, and default CLI behavior remains no posting.
 
 Phase 4 is complete when expanded Patch Guard rules and proposal-only summaries are covered by offline tests, unsafe CI-weakening proposals are blocked, safe changes are allowed, and no patch is generated or applied automatically.
+
+Pre-release hardening is complete when package artifact checks include the CLI bin and built files, CLI UX tests cover help/error/output boundaries, the Action integration is dry-run only with offline tests, documentation is consistent, and all required local validation commands pass.

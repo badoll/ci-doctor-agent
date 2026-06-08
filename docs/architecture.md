@@ -1,6 +1,6 @@
 # Architecture
 
-CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements the local, deterministic parts. Phase 2A adds read-only GitHub ingestion while keeping the same safety model: diagnose only, redact secrets, and never modify repositories.
+CI Doctor Agent is designed as a diagnosis-first workflow. The release preview implements local deterministic diagnosis, read-only GitHub ingestion, bounded local repository context, a mock-only provider boundary, dry-run report delivery boundaries, Patch Guard proposal screening, and dry-run GitHub Action metadata. The same safety model still applies: diagnose only, redact secrets, and never modify repositories.
 
 ## Future State Machine
 
@@ -16,7 +16,7 @@ CI Doctor Agent is designed as a diagnosis-first workflow. Phase 1 implements th
 
 ## Current Architecture
 
-Phase 1 implements `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implements a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B adds bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. Phase 2C makes the diagnosis provider boundary explicit: the mock provider is still the only available provider, and real LLM providers are future opt-in work only.
+Phase 1 implemented `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implemented a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B added bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. Phase 2C made the diagnosis provider boundary explicit: the mock provider is still the only available provider, and real LLM providers are future opt-in work only. Phase 3 added dry-run/fake PR comment delivery boundaries. Phase 4 strengthened Patch Guard for future proposal screening. The pre-release hardening phase adds package readiness, CLI UX coverage, and a dry-run GitHub Action entrypoint.
 
 The GitHub ingestion boundary is intentionally strict:
 
@@ -55,6 +55,14 @@ The report delivery boundary is dry-run only in Phase 3:
 - Dry-run and fake delivery return `created: false`; they do not call GitHub.
 - Real pull request comment posting modes fail locally and require a future explicit opt-in implementation.
 
+The GitHub Action boundary is dry-run only in the release preview:
+
+- `action.yml` points to `apps/action/dist/index.js` with `node20`.
+- The action accepts dry-run metadata inputs and prints a safety summary plus a CLI command preview.
+- Only `mode=dry-run`, `delivery-mode=dry-run`, and `provider=mock` are supported.
+- The action does not call GitHub APIs, post comments, rerun workflows, call LLM providers, or modify repositories.
+- Non-dry-run action behavior requires a future explicit safety design.
+
 The patch proposal boundary is guard-first in Phase 4:
 
 - Patch Guard remains deterministic and line-based.
@@ -73,4 +81,11 @@ Package responsibilities are intentionally small:
 - `patch-guard`: heuristic risk detection and proposal-only guard summaries for unsafe diffs.
 - `github-client`: read-only GitHub REST abstraction, REST implementation, fake client for tests, and dry-run/fake comment delivery boundary.
 - `apps/cli`: local file workflow and read-only GitHub ingestion workflow.
-- `apps/action`: future GitHub Action placeholder.
+- `apps/action`: release-preview dry-run GitHub Action runner and safety summary.
+
+Release packaging is intentionally workspace-scoped:
+
+- The monorepo root remains `private: true`.
+- `@ci-doctor/cli` exposes the `ci-doctor` bin from `apps/cli/dist/index.js`.
+- Workspace packages include `files` metadata so local pack checks include built `dist` files instead of source and test files.
+- `pnpm --filter @ci-doctor/cli pack` is the local package artifact check; it creates a tarball only and must not publish.

@@ -2,7 +2,7 @@
 
 CI Doctor Agent is a focused tool for diagnosing failed GitHub Actions runs. It reads CI logs, pull request diffs, and nearby repository context, then produces a clear root-cause report that a developer can review.
 
-Phase 1 is an offline-first MVP for local fixture logs and diffs. Phase 2A adds read-only GitHub ingestion for workflow logs and pull request diffs. The project still does not call an LLM provider, does not post pull request comments, and does not modify repositories.
+The project is in release-preview readiness. Local fixture diagnosis, read-only GitHub ingestion, bounded local source context, mock-only diagnosis, dry-run report delivery boundaries, and Patch Guard proposal screening are implemented. The project still does not call an LLM provider, does not post pull request comments, and does not modify repositories.
 
 ## Why Diagnosis First
 
@@ -17,6 +17,7 @@ The first useful job is to explain why CI failed. CI Doctor Agent is intentional
 - The project makes no real OpenAI, Anthropic, Gemini, or other LLM calls.
 - The project never creates branches, commits, PR comments, workflow reruns, or patches.
 - PR comment delivery is dry-run/fake only in the current implementation.
+- The GitHub Action entrypoint is dry-run only in the current implementation.
 - The tool must not weaken CI to make a failure disappear.
 
 ## Local Demo
@@ -25,6 +26,8 @@ The first useful job is to explain why CI failed. CI Doctor Agent is intentional
 pnpm install
 pnpm build
 pnpm test
+pnpm typecheck
+pnpm lint
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 ```
 
@@ -45,6 +48,14 @@ The diagnosis provider defaults to `mock`. Other providers are intentionally una
 ```sh
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --provider mock --format markdown
 ```
+
+Unsupported providers fail locally without external calls:
+
+```sh
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown
+```
+
+The expected result is a non-zero exit with a clear unsupported-provider message.
 
 ## Read-only GitHub Demo
 
@@ -78,6 +89,44 @@ Markdown and JSON output include bounded GitHub metadata when available: reposit
 
 If the repository is checked out locally, add `--repo-root .` to include bounded source snippets around changed-file hunks. This is local filesystem reading only; it does not fetch source files from GitHub or modify the checkout.
 
+## GitHub Action Dry Run
+
+The repository includes a release-preview `action.yml`, but it is intentionally dry-run only. It prints a safety summary and command preview; it does not fetch GitHub logs, post comments, rerun workflows, create branches, create commits, or modify repositories.
+
+```yaml
+name: CI Doctor Dry Run
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: badoll/ci-doctor-agent@v0.1.0
+        with:
+          mode: dry-run
+          delivery-mode: dry-run
+          provider: mock
+          repo: owner/repo
+          run-id: "123"
+          pr: "456"
+```
+
+Real diagnosis still runs through the CLI commands above. The Action integration is a safe dry-run boundary for release previews, not a posting or workflow-rerun implementation.
+
+## Release Packaging Check
+
+The monorepo root remains `private: true`. The preview CLI package is `@ci-doctor/cli`, which exposes the `ci-doctor` bin and packs built `dist` files.
+
+```sh
+pnpm build
+pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+```
+
+This produces a local tarball only. Do not run `npm publish` or publish a real package as part of local validation.
+
 ## Current Scope
 
 Included:
@@ -90,6 +139,8 @@ Included:
 - explicit mock-only diagnosis provider boundary
 - dry-run/fake PR comment rendering and delivery boundary
 - expanded Patch Guard for unsafe proposal screening
+- release-preview package metadata and CLI bin packaging
+- dry-run GitHub Action metadata and runner
 - deterministic log parser
 - secret redaction
 - failure context builder
@@ -110,6 +161,7 @@ Not included:
 - automatic repository modification
 - automatic branch or commit creation
 - automatic workflow reruns
+- non-dry-run GitHub Action behavior
 - Docker sandboxing
 - MCP integrations
 - database storage
@@ -117,15 +169,15 @@ Not included:
 
 ## Future Roadmap
 
-- Build richer repository context around changed files.
-- Add a real diagnosis provider behind strict redaction.
-- Propose minimal patches only after human review.
-- Run patch guard and verification before any suggested change.
-- Post a pull request comment with the final diagnosis after an explicit future safety design.
+- Continue release packaging polish, including install-from-tarball smoke checks.
+- Continue CLI UX polish for stable help, errors, and JSON output contracts.
+- Continue GitHub Action dry-run hardening with offline fixtures and clearer summaries.
+- Add a real diagnosis provider only behind strict redaction and explicit opt-in.
+- Keep future patch proposals human-reviewed and Patch Guard screened before any viability claim.
 
 ## Future GitHub Action Usage
 
-Planned for a later phase:
+Non-dry-run Action behavior is planned for a later phase and must remain opt-in:
 
 ```yaml
 name: CI Doctor
@@ -142,7 +194,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: badoll/ci-doctor-agent@v1
         with:
-          mode: diagnose
+          mode: dry-run
+          delivery-mode: dry-run
+          provider: mock
 ```
 
 This example is future-facing only. The current implementation does not post comments, rerun workflows, create branches, create commits, or modify remote repositories.

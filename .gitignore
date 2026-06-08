@@ -5,6 +5,10 @@ coverage/
 
 apps/*/dist/
 packages/*/dist/
+!apps/action/dist/
+apps/action/dist/*
+!apps/action/dist/index.js
+!apps/action/dist/index.js.map
 
 .cache/
 .turbo/

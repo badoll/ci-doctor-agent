@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeGitHubClient, githubFixtureKey } from "@ci-doctor/github-client";
 import { describe, expect, it } from "vitest";
-import { runAnalyze, runAnalyzeGithub } from "./index.js";
+import { buildCliProgram, runAnalyze, runAnalyzeGithub } from "./index.js";
 
 describe("CLI analyze", () => {
   it("prints a markdown report for local files", async () => {
@@ -80,7 +80,61 @@ tests/test_auth.py:42: AssertionError`
         provider: "openai",
         format: "markdown"
       })
-    ).rejects.toThrow('Diagnosis provider "openai" is not available in Phase 2C');
+    ).rejects.toThrow('Diagnosis provider "openai" is not available in this release preview');
+  });
+
+  it("prints stable help for local and read-only GitHub commands", async () => {
+    const rootHelp = await captureCommanderOutput(["--help"]);
+    const analyzeHelp = await captureCommanderOutput(["analyze", "--help"]);
+    const githubHelp = await captureCommanderOutput(["analyze-github", "--help"]);
+
+    expect(rootHelp.exitCode).toBe(0);
+    expect(rootHelp.stdout).toContain("Diagnose failed CI logs from local files or read-only GitHub ingestion.");
+    expect(rootHelp.stdout).toContain("analyze [options]");
+    expect(rootHelp.stdout).toContain("analyze-github [options]");
+    expect(analyzeHelp.stdout).toContain("Diagnose a local CI log and optional unified diff.");
+    expect(analyzeHelp.stdout).toContain("--json");
+    expect(githubHelp.stdout).toContain("without posting");
+    expect(githubHelp.stdout).toContain("--job-name <name>");
+  });
+
+  it("returns a clear commander error for invalid arguments", async () => {
+    const output = await captureCommanderOutput(["analyze"]);
+
+    expect(output.exitCode).toBe(1);
+    expect(output.stderr).toContain("required option '--logs <path>' not specified");
+    expect(output.stderr).toContain("(add --help for usage)");
+  });
+
+  it("rejects unreadable local files with a clear message", async () => {
+    await expect(
+      runAnalyze({
+        logs: join(process.cwd(), "examples", "fixtures", "missing.log"),
+        format: "markdown"
+      })
+    ).rejects.toThrow("Unable to read log file");
+  });
+
+  it("prints stable JSON output for local fixture analysis", async () => {
+    const output = await captureStdout(() =>
+      runAnalyze({
+        logs: join(process.cwd(), "examples", "fixtures", "pytest-failure.log"),
+        diff: join(process.cwd(), "examples", "fixtures", "pr-auth.diff"),
+        json: true
+      })
+    );
+    const parsed = JSON.parse(output) as {
+      context: { source: string; signals: unknown[]; pr?: { changedFiles: string[] } };
+      report: { failureKind: string; rootCause: string; evidence: unknown[] };
+    };
+
+    expect(parsed.context.source).toBe("local-file");
+    expect(parsed.context.signals.length).toBeGreaterThan(0);
+    expect(parsed.context.pr?.changedFiles).toEqual(["src/auth/service.py", "tests/test_auth.py"]);
+    expect(parsed.report.failureKind).toBe("test");
+    expect(parsed.report.rootCause).toContain("test failure");
+    expect(parsed.report.evidence.length).toBeGreaterThan(0);
+    expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
   });
 
   it.each([
@@ -381,4 +435,36 @@ async function captureStdout(run: () => Promise<void>): Promise<string> {
   }
 
   return output;
+}
+
+async function captureCommanderOutput(argv: string[]): Promise<{ stdout: string; stderr: string; exitCode?: number }> {
+  let stdout = "";
+  let stderr = "";
+  const program = buildCliProgram();
+  program.exitOverride();
+  for (const command of program.commands) {
+    command.exitOverride();
+  }
+  program.configureOutput({
+    writeOut: (value) => {
+      stdout += value;
+    },
+    writeErr: (value) => {
+      stderr += value;
+    }
+  });
+
+  try {
+    await program.parseAsync(argv, { from: "user" });
+    return { stdout, stderr, exitCode: 0 };
+  } catch (error) {
+    if (isCommanderError(error)) {
+      return { stdout, stderr, exitCode: error.exitCode };
+    }
+    throw error;
+  }
+}
+
+function isCommanderError(error: unknown): error is { exitCode: number } {
+  return typeof error === "object" && error !== null && "exitCode" in error;
 }

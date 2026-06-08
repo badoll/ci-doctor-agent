@@ -24,7 +24,91 @@ This repository is being advanced in goal mode. Each phase must stay diagnosis-f
 
 pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 
-### Current Phase: Phase 4 Patch Proposal Guardrails
+### Current Phase: Pre-release Hardening / Release Readiness
+
+This phase prepares CI Doctor Agent for a first release or preview release as a usable safe diagnosis tool.
+
+#### Phase Goal
+
+Complete remaining local release-readiness work across package artifacts, CLI UX, dry-run GitHub Action integration, documentation consistency, final validation, and local commit hygiene while preserving diagnosis-first, human-in-the-loop, and safe-by-default behavior.
+
+#### Allowed Work
+
+- Strengthen npm/package release readiness without publishing.
+- Confirm CLI bin entrypoints, shebangs, help text, error messages, exit behavior, markdown output, and JSON output.
+- Add offline CLI UX tests for help, invalid arguments, unreadable files, unsupported providers, JSON shape, and dry-run boundaries.
+- Add a minimal GitHub Action dry-run integration and documentation entrypoint that does not post, rerun, or modify remote state.
+- Update README.md, docs/architecture.md, docs/mvp.md, and this AGENTS.md for release-preview consistency.
+- Run local validation commands and local package artifact checks.
+- Commit the completed phase locally after validation passes.
+
+#### Prohibited Work
+
+- Do not push.
+- Do not create pull requests.
+- Do not publish npm packages or real release artifacts.
+- Do not call OpenAI, Anthropic, Gemini, or any other LLM provider.
+- Do not post real pull request comments.
+- Do not rerun workflows.
+- Do not generate, apply, commit, push, or present business-code patches as product behavior.
+- Do not create remote branches or modify remote repositories.
+- Do not weaken CI, skip tests, lower coverage thresholds, or hide failures.
+- Do not introduce build, test, typecheck, or lint requirements that need tokens or API keys.
+
+#### Definition of Done
+
+- CLI packaging is release-preview ready: package metadata, files lists, and bin entrypoints are locally pack-checkable.
+- CLI UX tests cover help, invalid arguments, unreadable files, unsupported providers, JSON output shape, and safe dry-run boundaries.
+- The GitHub Action integration is dry-run only and covered by offline tests.
+- Documentation consistently describes current capabilities, prohibited behavior, real read-only GitHub parameters, and future roadmap boundaries.
+- Required validation commands pass.
+- A local commit records the completed phase.
+
+#### Required Validation Commands
+
+- pnpm build
+- pnpm test
+- pnpm typecheck
+- pnpm lint
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+- pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown
+  - Expected: local failure with a clear unsupported-provider message and no external call.
+- pnpm test -- packages/patch-guard/src/index.test.ts
+- pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+
+#### Phase Completion Record
+
+Implemented capabilities:
+
+- Root package metadata now identifies the workspace as a private release-preview monorepo.
+- Workspace packages have release metadata and files lists for local pack checks.
+- `@ci-doctor/cli` exposes the `ci-doctor` bin from built dist output.
+- CLI help text describes local diagnosis and read-only GitHub diagnosis without posting.
+- Offline CLI UX tests cover help, invalid args, unreadable files, unsupported providers, and JSON output shape.
+- A root `action.yml` and `apps/action` dry-run runner provide a safe GitHub Action release-preview boundary.
+- The Action runtime entrypoint is available as `apps/action/dist/index.js` so `action.yml` does not point at a missing build artifact.
+- Offline Action tests prove dry-run summaries do not post, rerun workflows, call LLM providers, or modify repositories.
+- README.md, docs/architecture.md, docs/mvp.md, and AGENTS.md describe release-readiness scope consistently.
+
+Still not implemented:
+
+- No npm publish or real release publication.
+- No real pull request comment posting.
+- No workflow reruns.
+- No real LLM provider calls.
+- No automatic patch generation or application.
+- No branch, commit, push, pull request, or remote repository modification as product behavior.
+
+Safety boundary:
+
+- The project remains diagnosis-first and human-in-the-loop.
+- Local fixture analysis remains token-free and offline.
+- Real GitHub usage is read-only and requires explicit `GITHUB_TOKEN` by the operator.
+- The GitHub Action path is dry-run only.
+- Patch Guard evaluates proposal text only and does not modify files.
+
+### Completed Phase: Phase 4 Patch Proposal Guardrails
 
 Phase 4 is a proposal-only patch guardrails phase.
 
@@ -395,13 +479,15 @@ Safety boundary:
 - Secrets are still redacted before context construction and report rendering.
 - Real GitHub network calls remain isolated in packages/github-client and require explicit `GITHUB_TOKEN` use by the operator.
 
-## Current Phase
+## Historical Phase 1 Baseline
 
-We are building Phase 1 only.
+Phase 1 is complete. The current project is in Pre-release Hardening / Release Readiness after completed Phase 2A, Phase 2B, Phase 2C, Phase 3, and Phase 4 work.
 
-Phase 1 is an offline-first, locally testable MVP.
+This historical baseline remains important because the local fixture command must keep working throughout later phases:
 
-Phase 1 must work without:
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+
+The local fixture path must work without:
 
 - real GitHub API calls
 - real LLM API calls
@@ -414,9 +500,9 @@ Phase 1 must work without:
 - creating commits
 - modifying remote repositories
 
-Phase 1 should analyze local fixture logs and local fixture diffs.
+The local fixture path should analyze local fixture logs and local fixture diffs.
 
-## Phase 1 Goal
+## Local Fixture Baseline Goal
 
 A user should be able to run:
 
@@ -440,9 +526,9 @@ The CLI should print a markdown CI Doctor Report to stdout.
 9. Build a real engineering tool, not a generic wrapper around an LLM API.
 10. Do not overbuild the architecture in Phase 1.
 
-## Non-goals for Phase 1
+## Historical Non-goals for Phase 1
 
-Do not implement these in Phase 1:
+These were not implemented in Phase 1. Later completed phases have added read-only GitHub ingestion, bounded local repository context, a provider boundary, dry-run delivery boundaries, and Patch Guard proposal screening without changing the safe-by-default product boundary:
 
 - live GitHub workflow log fetching
 - live GitHub pull request comments
@@ -689,7 +775,7 @@ Implement MockDiagnosisProvider.
 
 MockDiagnosisProvider must not call a real LLM. It should produce deterministic diagnosis reports based on the top LogSignal.
 
-Do not require API keys in Phase 1.
+Do not require API keys for local fixture diagnosis, build, test, typecheck, lint, or the mock provider path.
 
 ### packages/reporter
 
@@ -730,9 +816,9 @@ The first implementation can be heuristic and line-based, but it must be covered
 
 ### packages/github-client
 
-Phase 1 only needs a placeholder or interface.
+Phase 1 only needed a placeholder or interface. Current completed phases include read-only GitHub ingestion and dry-run/fake delivery boundaries.
 
-Do not call the real GitHub API in Phase 1.
+Real GitHub API calls are allowed only in the explicit read-only `analyze-github` path and require operator-provided `GITHUB_TOKEN`. Tests must remain offline.
 
 ### apps/cli
 
@@ -758,9 +844,9 @@ CLI behavior:
 
 ### apps/action
 
-Phase 1 only needs a placeholder or minimal structure.
+Phase 1 only needed a placeholder or minimal structure. Current release-preview work includes a dry-run GitHub Action entrypoint.
 
-Do not implement real GitHub Action posting in Phase 1.
+Do not implement real GitHub Action posting, workflow reruns, branch creation, commits, pushes, or remote repository modification.
 
 ## Fixtures
 

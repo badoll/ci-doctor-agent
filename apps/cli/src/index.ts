@@ -67,10 +67,13 @@ export function buildCliProgram(): Command {
   program
     .name("ci-doctor")
     .description("Diagnose failed CI logs from local files or read-only GitHub ingestion.")
-    .version("0.1.0");
+    .version("0.1.0")
+    .showHelpAfterError("(add --help for usage)")
+    .showSuggestionAfterError();
 
   program
     .command("analyze")
+    .description("Diagnose a local CI log and optional unified diff.")
     .requiredOption("--logs <path>", "path to a local CI log file")
     .option("--diff <path>", "path to a local unified diff file")
     .option("--repo-root <path>", "local repository root for read-only source context")
@@ -78,16 +81,16 @@ export function buildCliProgram(): Command {
     .option("--source-context-max-files <count>", "maximum changed files to read for source context")
     .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
     .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
-    .option("--provider <name>", "diagnosis provider to use: mock", "mock")
+    .option("--provider <name>", "diagnosis provider to use; only mock is available", "mock")
     .option("--format <format>", "output format: markdown or json", "markdown")
-    .option("--json", "print JSON output")
+    .option("--json", "print JSON output instead of markdown")
     .action(async (options: AnalyzeOptions) => {
       await runAnalyze(options);
     });
 
   program
     .command("analyze-github")
-    .description("Read failed GitHub Actions logs and a pull request diff, then print a diagnosis report.")
+    .description("Read GitHub Actions logs and a pull request diff, then print a diagnosis report without posting.")
     .requiredOption("--repo <owner/repo>", "GitHub repository slug")
     .option("--run-id <id>", "GitHub Actions workflow run id")
     .option("--job-id <id>", "GitHub Actions workflow job id")
@@ -99,9 +102,9 @@ export function buildCliProgram(): Command {
     .option("--source-context-max-files <count>", "maximum changed files to read for source context")
     .option("--source-context-max-file-chars <count>", "maximum source context characters per file")
     .option("--source-context-max-total-chars <count>", "maximum source context characters across files")
-    .option("--provider <name>", "diagnosis provider to use: mock", "mock")
+    .option("--provider <name>", "diagnosis provider to use; only mock is available", "mock")
     .option("--format <format>", "output format: markdown or json", "markdown")
-    .option("--json", "print JSON output")
+    .option("--json", "print JSON output instead of markdown")
     .action(async (options: AnalyzeGitHubOptions) => {
       await runAnalyzeGithub(options);
     });

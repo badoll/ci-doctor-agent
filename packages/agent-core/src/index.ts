@@ -25,7 +25,7 @@ export function createDiagnosisProvider(options: CreateDiagnosisProviderOptions 
   }
 
   throw new DiagnosisProviderSelectionError(
-    `Diagnosis provider "${provider}" is not available in Phase 2C. The mock provider is the only offline default; real LLM providers require a future explicit opt-in implementation.`
+    `Diagnosis provider "${provider}" is not available in this release preview. The mock provider is the only offline default; real LLM providers require a future explicit opt-in implementation.`
   );
 }
 

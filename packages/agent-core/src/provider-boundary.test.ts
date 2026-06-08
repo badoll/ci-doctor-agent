@@ -12,7 +12,7 @@ describe("provider boundary", () => {
   it("rejects unavailable real providers locally", () => {
     expect(() => createDiagnosisProvider({ provider: "openai" })).toThrow(DiagnosisProviderSelectionError);
     expect(() => createDiagnosisProvider({ provider: "anthropic" })).toThrow(
-      'Diagnosis provider "anthropic" is not available in Phase 2C'
+      'Diagnosis provider "anthropic" is not available in this release preview'
     );
   });
 

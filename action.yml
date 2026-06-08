@@ -1,0 +1,40 @@
+name: CI Doctor Agent
+description: Dry-run CI failure diagnosis boundary for CI Doctor release previews.
+author: CI Doctor Agent contributors
+
+inputs:
+  mode:
+    description: Only dry-run is supported in this release preview.
+    required: false
+    default: dry-run
+  delivery-mode:
+    description: Only dry-run is supported; real PR comment posting is not implemented.
+    required: false
+    default: dry-run
+  provider:
+    description: Only mock is supported; real LLM providers are not implemented.
+    required: false
+    default: mock
+  format:
+    description: Output preview format, markdown or json.
+    required: false
+    default: markdown
+  repo:
+    description: Repository slug used only for the dry-run command preview.
+    required: false
+  run-id:
+    description: Workflow run id used only for the dry-run command preview.
+    required: false
+  job-id:
+    description: Workflow job id used only for the dry-run command preview.
+    required: false
+  pr:
+    description: Pull request number used only for the dry-run command preview.
+    required: false
+  repo-root:
+    description: Local checkout path used only for the dry-run command preview.
+    required: false
+
+runs:
+  using: node20
+  main: apps/action/dist/index.js
