@@ -209,7 +209,7 @@ describe("GitHub client", () => {
   it("rejects real pull request comment posting modes locally", () => {
     expect(createPullRequestCommentClient("dry-run")).toBeInstanceOf(DryRunPullRequestCommentClient);
     expect(() => createPullRequestCommentClient("post")).toThrow(
-      'Pull request comment delivery mode "post" is not available in Phase 3'
+      'Pull request comment delivery mode "post" is not available'
     );
   });
 });

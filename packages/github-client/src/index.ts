@@ -151,7 +151,7 @@ export function createPullRequestCommentClient(mode = "dry-run"): PullRequestCom
   }
 
   throw new GitHubClientError(
-    `Pull request comment delivery mode "${normalizedMode}" is not available in Phase 3. Use dry-run; real posting requires a future explicit opt-in implementation.`
+    `Pull request comment delivery mode "${normalizedMode}" is not available. Use dry-run; real posting requires a future explicit opt-in implementation.`
   );
 }
 

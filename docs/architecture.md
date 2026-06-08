@@ -1,91 +1,155 @@
 # Architecture
 
-CI Doctor Agent is designed as a diagnosis-first workflow. The release preview implements local deterministic diagnosis, read-only GitHub ingestion, bounded local repository context, a mock-only provider boundary, dry-run report delivery boundaries, Patch Guard proposal screening, and dry-run GitHub Action metadata. The same safety model still applies: diagnose only, redact secrets, and never modify repositories.
+CI Doctor Agent is organized as a small, diagnosis-first TypeScript workspace. The core path is:
 
-## Future State Machine
+1. Collect CI failure input.
+2. Redact secrets.
+3. Extract failure signals from logs.
+4. Build a bounded Failure Context Pack.
+5. Diagnose with the mock provider.
+6. Render a human-readable report.
+7. Deliver it to stdout, a file, or GitHub Actions Step Summary.
+8. Optionally evaluate diff text with Patch Guard.
 
-1. `CollectFailure`: gather failed workflow logs, workflow job metadata, pull request metadata, and diff content.
-2. `ExtractSignal`: strip ANSI output, redact secrets, and identify structured failure signals.
-3. `BuildContext`: assemble a bounded Failure Context Pack from logs, diffs, workflow job metadata, and read-only repository snippets.
-4. `Diagnose`: produce a root-cause report from the context pack.
-5. `DecideFixability`: decide whether a failure is appropriate for a patch proposal.
-6. `GeneratePatch`: create a minimal candidate patch when allowed.
-7. `GuardPatch`: reject changes that skip tests, weaken CI, or lower quality gates.
-8. `Verify`: run relevant local or CI checks against the candidate patch.
-9. `Report`: provide a human-readable diagnosis and any safe next steps; future delivery must remain opt-in.
+The tool is intentionally conservative. It reads logs, diffs, and optional local source snippets; it does not modify repositories or remote state.
 
-## Current Architecture
+## Data Flow
 
-Phase 1 implemented `ExtractSignal`, `BuildContext`, `Diagnose`, `GuardPatch`, and `Report` in local fixture form. Phase 2A implemented a narrow `CollectFailure` path for GitHub Actions logs and pull request diffs. Phase 2B added bounded read-only source snippets from a local checkout when the user explicitly provides `--repo-root`. Phase 2C made the diagnosis provider boundary explicit: the mock provider is still the only available provider, and real LLM providers are future opt-in work only. Phase 3 added dry-run/fake PR comment delivery boundaries. Phase 4 strengthened Patch Guard for future proposal screening. The pre-release hardening phase adds package readiness, CLI UX coverage, and a dry-run GitHub Action entrypoint.
+```text
+log file / GitHub job log
+        |
+        v
+log-parser: strip ANSI, redact secrets, extract signals
+        |
+        v
+context-builder: combine signals, diff metadata, budgets, optional source snippets
+        |
+        v
+agent-core: deterministic mock diagnosis provider
+        |
+        v
+reporter: markdown or JSON report
+        |
+        v
+delivery: stdout, file, or GitHub Actions Step Summary
+```
 
-The GitHub ingestion boundary is intentionally strict:
+Patch Guard is separate from diagnosis:
 
-- `packages/github-client` is the only package that performs real GitHub network calls.
-- `apps/cli` calls the GitHub client abstraction, then reuses the existing context builder and reporter.
-- `analyze-github --run-id` lists workflow jobs first and downloads only failed-style job logs by default.
-- Users can override job selection with repeatable `--job-name` or broad `--all-jobs`.
-- Selected workflow job metadata is copied into the Failure Context Pack and rendered as a bounded report summary.
-- GitHub API errors include the resource label, status, response message, and a permissions hint without exposing request tokens.
-- Repository context is collected only from an explicit local checkout path; GitHub source fetching is not added in Phase 2B.
-- Tests use fake clients or injected fetch implementations and do not require network access.
-- `GITHUB_TOKEN` is required only for the real `analyze-github` command path.
-- Reports and context packs still pass through redaction before rendering.
+```text
+candidate diff text
+        |
+        v
+patch-guard: detect CI-weakening patterns
+        |
+        v
+proposal-only summary: allowed, needs_review, or blocked
+```
 
-Phase 2A and Phase 2B do not post pull request comments, rerun workflows, create branches, create commits, generate patches, or modify local or remote repositories as product behavior.
+Patch Guard evaluates text only. CI Doctor does not generate, apply, commit, or push patches.
 
-The repository context boundary is intentionally bounded:
+## Package Responsibilities
 
-- `context-builder` reads only changed files parsed from the unified diff.
-- Files are read from an explicit local `--repo-root`; the root path is not stored in the Failure Context Pack.
-- Snippets are centered around diff hunks and limited by max files, per-file characters, total characters, and nearby line count.
-- `.git`, `node_modules`, `.pnpm`, `dist`, `build`, `coverage`, binary files, and paths outside the repository root are skipped.
-- Snippets are redacted before they are stored in context or rendered in markdown.
+- `packages/core`: shared domain types.
+- `packages/log-parser`: ANSI stripping, secret redaction, and failure signal extraction.
+- `packages/context-builder`: deterministic Failure Context Pack construction, diff parsing, log/diff budgets, and bounded local source context.
+- `packages/agent-core`: diagnosis provider interface, mock provider, provider selection boundary, and model-ready context rendering.
+- `packages/reporter`: markdown report rendering and PR-comment-style body rendering.
+- `packages/patch-guard`: line-based unsafe diff detection and proposal-only guard summaries.
+- `packages/github-client`: read-only GitHub REST client, fake clients for tests, and dry-run/fake delivery boundaries.
+- `apps/cli`: local file diagnosis and read-only GitHub diagnosis commands.
+- `apps/action`: safe GitHub Action diagnosis runner for failed workflow logs and Step Summary reports.
 
-The provider boundary is intentionally conservative:
+## CLI Commands
 
-- `agent-core` exposes a `DiagnosisProvider` interface and a provider factory.
-- The provider factory defaults to `mock` and rejects unsupported providers locally.
-- `renderModelReadyContext` creates deterministic context text after redaction.
-- No real LLM SDKs, API keys, or network calls are required or used in Phase 2C.
+Local diagnosis:
 
-The report delivery boundary is dry-run only in Phase 3:
+```sh
+pnpm ci-doctor analyze --logs path/to/log.txt --diff path/to/pr.diff --format markdown
+```
 
-- `reporter` can render a pull request comment body from the redacted markdown report.
-- `github-client` defines pull request comment delivery interfaces plus dry-run and fake clients.
-- Dry-run and fake delivery return `created: false`; they do not call GitHub.
-- Real pull request comment posting modes fail locally and require a future explicit opt-in implementation.
+Read-only GitHub diagnosis:
 
-The GitHub Action boundary is dry-run only in the release preview:
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --format markdown
+```
 
-- `action.yml` points to `apps/action/dist/index.js` with `node20`.
-- The action accepts dry-run metadata inputs and prints a safety summary plus a CLI command preview.
-- Only `mode=dry-run`, `delivery-mode=dry-run`, and `provider=mock` are supported.
-- The action does not call GitHub APIs, post comments, rerun workflows, call LLM providers, or modify repositories.
-- Non-dry-run action behavior requires a future explicit safety design.
+`analyze-github` can use `--run-id`, `--job-id`, `--job-name`, and `--all-jobs` to choose workflow logs. It prints to stdout and does not post comments.
 
-The patch proposal boundary is guard-first in Phase 4:
+## Repository Context
 
-- Patch Guard remains deterministic and line-based.
-- `evaluatePatchProposal` summarizes whether a proposal is allowed, needs review, or blocked.
-- Blockers include skipped/focused tests, expected-failure markers, CI bypass flags, deleted tests/workflows, and removed quality steps.
-- Warnings include lint and TypeScript suppression comments or obvious coverage threshold lowering.
-- The project still does not generate, apply, commit, push, or post patches automatically.
+Repository context is local and bounded:
 
-Package responsibilities are intentionally small:
+- the user must pass `--repo-root`
+- only files referenced by the unified diff are considered
+- dependency/cache/build paths are skipped
+- path traversal and binary files are skipped
+- snippets are limited by file count, per-file characters, total characters, and nearby line count
+- snippets are redacted before entering context or reports
 
-- `core`: shared domain types.
-- `log-parser`: redaction and failure signal extraction.
-- `context-builder`: deterministic context pack construction, including bounded workflow job metadata and read-only source snippets.
-- `agent-core`: provider interface, mock diagnosis provider, provider selection boundary, and redacted model-ready context rendering.
-- `reporter`: markdown report rendering and PR comment body rendering.
-- `patch-guard`: heuristic risk detection and proposal-only guard summaries for unsafe diffs.
-- `github-client`: read-only GitHub REST abstraction, REST implementation, fake client for tests, and dry-run/fake comment delivery boundary.
-- `apps/cli`: local file workflow and read-only GitHub ingestion workflow.
-- `apps/action`: release-preview dry-run GitHub Action runner and safety summary.
+The tool does not fetch source files from GitHub and does not modify the checkout.
 
-Release packaging is intentionally workspace-scoped:
+## GitHub Boundary
 
-- The monorepo root remains `private: true`.
-- `@ci-doctor/cli` exposes the `ci-doctor` bin from `apps/cli/dist/index.js`.
-- Workspace packages include `files` metadata so local pack checks include built `dist` files instead of source and test files.
-- `pnpm --filter @ci-doctor/cli pack` is the local package artifact check; it creates a tarball only and must not publish.
+Real GitHub network calls are isolated in `packages/github-client`.
+
+The client can:
+
+- list workflow run jobs
+- fetch workflow job logs
+- fetch workflow run logs
+- fetch pull request diffs
+
+It must not:
+
+- post pull request comments
+- rerun workflows
+- create branches, commits, pull requests, or pushes
+- modify repositories
+
+Tests use fake clients or injected fetch implementations and remain offline.
+
+## Provider Boundary
+
+The only available diagnosis provider is `mock`. Unsupported provider names fail locally with a clear error.
+
+The provider boundary exists so future real providers can be added behind explicit opt-in, redaction, configuration, and tests. No LLM SDK or API key is required for the current tool.
+
+## Report Delivery Boundary
+
+The reporter can render markdown reports and a PR-comment-style body from an already redacted markdown report. CLI output stays on stdout. The GitHub Action can write reports to GitHub Actions Step Summary, stdout, or a local file.
+
+There is no real GitHub PR comment POST implementation.
+
+## GitHub Action Boundary
+
+`action.yml` points to `apps/action/dist/index.js`. The action supports two modes:
+
+- `diagnose`: read-only GitHub diagnosis that writes a markdown report to Step Summary, stdout, or a file.
+- `dry-run`: no GitHub API calls, only a command preview and safety summary.
+
+`diagnose` mode reads:
+
+- `GITHUB_REPOSITORY`
+- `GITHUB_EVENT_PATH`
+- `GITHUB_STEP_SUMMARY`
+- `GITHUB_TOKEN`
+- inputs for `repo`, `run-id`, `job-id`, `pr`, `repo-root`, and `output-file`
+
+For `workflow_run` events, the action uses `workflow_run.id` as the default run id and tries `workflow_run.pull_requests[0].number` as the default PR number. Explicit inputs override event defaults. If no PR number is available, the action still diagnoses logs and marks the PR diff unavailable.
+
+The action can call only read-only GitHub APIs through `packages/github-client`: list workflow jobs, fetch job logs, and fetch PR diffs. It does not post comments, rerun workflows, call real LLM providers, create branches, push commits, or modify repositories.
+
+## Release Packaging
+
+The monorepo root remains `private: true`. The preview CLI package is `@ci-doctor/cli`, which exposes the `ci-doctor` bin from `apps/cli/dist/index.js`.
+
+Workspace packages use `files` metadata so local pack checks include built `dist` files rather than source and test files.
+
+The GitHub Action runtime is bundled into `apps/action/dist/index.js` during `pnpm build` so `action.yml` can run without installing workspace dependencies.
+
+Local package check:
+
+```sh
+pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+```

@@ -20,7 +20,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -b tsconfig.json",
+    "build": "tsc -b tsconfig.json && node scripts/bundle-action.mjs",
     "typecheck": "tsc -b tsconfig.json --pretty false",
     "lint": "tsc -b tsconfig.json --pretty false",
     "test": "vitest run",

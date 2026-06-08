@@ -4,6 +4,7 @@ coverage/
 *.tsbuildinfo
 
 apps/*/dist/
+apps/*/dist-tsc/
 packages/*/dist/
 !apps/action/dist/
 apps/action/dist/*

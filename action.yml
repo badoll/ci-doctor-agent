@@ -1,38 +1,37 @@
 name: CI Doctor Agent
-description: Dry-run CI failure diagnosis boundary for CI Doctor release previews.
+description: Safe read-only CI failure diagnosis for GitHub Actions Step Summary.
 author: CI Doctor Agent contributors
 
 inputs:
   mode:
-    description: Only dry-run is supported in this release preview.
+    description: Run a safe read-only diagnosis or print a dry-run command preview. Supported values are diagnose and dry-run.
     required: false
-    default: dry-run
-  delivery-mode:
-    description: Only dry-run is supported; real PR comment posting is not implemented.
+    default: diagnose
+  delivery:
+    description: Where to write the Markdown report. Supported values are step-summary, stdout, and file. PR comments are not supported.
     required: false
-    default: dry-run
+    default: step-summary
   provider:
     description: Only mock is supported; real LLM providers are not implemented.
     required: false
     default: mock
-  format:
-    description: Output preview format, markdown or json.
-    required: false
-    default: markdown
   repo:
-    description: Repository slug used only for the dry-run command preview.
+    description: Repository slug in owner/repo format. Defaults to GITHUB_REPOSITORY.
     required: false
   run-id:
-    description: Workflow run id used only for the dry-run command preview.
+    description: Workflow run id to diagnose. Defaults to workflow_run.id for workflow_run events.
     required: false
   job-id:
-    description: Workflow job id used only for the dry-run command preview.
+    description: Workflow job id to diagnose. Overrides workflow_run event run selection when provided.
     required: false
   pr:
-    description: Pull request number used only for the dry-run command preview.
+    description: Pull request number for reading a PR diff. Defaults to workflow_run.pull_requests[0].number when present.
     required: false
   repo-root:
-    description: Local checkout path used only for the dry-run command preview.
+    description: Optional local checkout path for bounded read-only source context.
+    required: false
+  output-file:
+    description: Optional file path for writing a copy of the Markdown report. Required when delivery=file.
     required: false
 
 runs:

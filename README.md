@@ -1,183 +1,163 @@
 # CI Doctor Agent
 
-CI Doctor Agent is a focused tool for diagnosing failed GitHub Actions runs. It reads CI logs, pull request diffs, and nearby repository context, then produces a clear root-cause report that a developer can review.
+English | [中文](README_zh.md)
 
-The project is in release-preview readiness. Local fixture diagnosis, read-only GitHub ingestion, bounded local source context, mock-only diagnosis, dry-run report delivery boundaries, and Patch Guard proposal screening are implemented. The project still does not call an LLM provider, does not post pull request comments, and does not modify repositories.
+CI Doctor Agent is a safe diagnostic tool for failed GitHub Actions runs. It reads CI logs, pull request diffs, and optional local source context, redacts secrets, then prints a root-cause report for a developer to review.
 
-## Why Diagnosis First
+It is not a generic AI agent framework and it does not automatically fix code. Its job is to help developers answer:
 
-The first useful job is to explain why CI failed. CI Doctor Agent is intentionally not a generic autonomous coding agent. It favors deterministic parsing, redaction, and evidence-backed reporting before any future patch proposal work.
+- Why did CI fail?
+- Which logs, files, or tests support that diagnosis?
+- What should a human developer inspect next?
 
-## Safety Model
+## Current Capabilities
 
-- Secrets are redacted before context building, model-ready text, or report rendering.
-- Local fixture analysis requires no GitHub token.
-- Phase 2A uses `GITHUB_TOKEN` only for read-only GitHub API ingestion.
-- Real GitHub network calls are isolated in `packages/github-client`.
-- The project makes no real OpenAI, Anthropic, Gemini, or other LLM calls.
-- The project never creates branches, commits, PR comments, workflow reruns, or patches.
-- PR comment delivery is dry-run/fake only in the current implementation.
-- The GitHub Action entrypoint is dry-run only in the current implementation.
-- The tool must not weaken CI to make a failure disappear.
+- Analyze local CI logs and unified diffs
+- Print Markdown or JSON diagnosis reports
+- Read bounded source context from a local checkout
+- Read GitHub Actions job logs and PR diffs through a read-only CLI path
+- Run a safe GitHub Action diagnosis after failed workflows and write the report to GitHub Actions Step Summary
+- Redact common secrets before context building and report rendering
+- Use a deterministic mock diagnosis provider with no real LLM calls
+- Run Patch Guard checks for future patch proposals that might weaken CI
+- Keep dry-run Action mode available for command previews and safety checks
 
-## Local Demo
+## What It Does Not Do
+
+CI Doctor Agent is diagnosis-first, human-in-the-loop, and safe-by-default.
+
+The current implementation does not:
+
+- Call OpenAI, Anthropic, Gemini, or any other real LLM provider
+- Generate or apply business-code patches automatically
+- Create branches, commits, pull requests, or pushes
+- Post real pull request comments
+- Rerun GitHub workflows
+- Modify remote repositories
+- Skip tests, lower coverage, or hide CI failures
+
+## Install
 
 ```sh
 pnpm install
 pnpm build
-pnpm test
-pnpm typecheck
-pnpm lint
-pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
 ```
 
-JSON output is also available:
+Node.js 20+ is required for local development and validation.
+
+## Local Usage
+
+Analyze fixture logs and a PR diff as Markdown:
 
 ```sh
-pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+pnpm ci-doctor analyze \
+  --logs examples/fixtures/pytest-failure.log \
+  --diff examples/fixtures/pr-auth.diff \
+  --format markdown
 ```
 
-To include bounded read-only snippets from a local checkout, pass an explicit repository root:
+Print JSON:
 
 ```sh
-pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --repo-root . --format markdown
+pnpm ci-doctor analyze \
+  --logs examples/fixtures/pytest-failure.log \
+  --diff examples/fixtures/pr-auth.diff \
+  --json
 ```
 
-The diagnosis provider defaults to `mock`. Other providers are intentionally unavailable in the current phase:
+Include local source context:
 
 ```sh
-pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --provider mock --format markdown
+pnpm ci-doctor analyze \
+  --logs examples/fixtures/pytest-failure.log \
+  --diff examples/fixtures/pr-auth.diff \
+  --repo-root . \
+  --format markdown
+```
+
+`--repo-root` reads only files referenced by the diff and uses explicit budgets for file count, per-file characters, total characters, and nearby lines. It does not scan the whole repository and does not modify files.
+
+## Read-only GitHub Usage
+
+Analyze failed jobs from a workflow run and the matching PR diff:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github \
+  --repo owner/repo \
+  --run-id 123 \
+  --pr 456 \
+  --format markdown
+```
+
+Select a job by exact name:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github \
+  --repo owner/repo \
+  --run-id 123 \
+  --pr 456 \
+  --job-name "test (3.11)"
+```
+
+Analyze one job log:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github \
+  --repo owner/repo \
+  --job-id 789 \
+  --pr 456 \
+  --format markdown
+```
+
+Include all jobs:
+
+```sh
+GITHUB_TOKEN=... pnpm ci-doctor analyze-github \
+  --repo owner/repo \
+  --run-id 123 \
+  --pr 456 \
+  --all-jobs
+```
+
+Real read-only GitHub analysis requires a `GITHUB_TOKEN` with read access to the repository, Actions jobs/logs, and PR metadata. GitHub API calls are isolated in `packages/github-client`; tests do not require tokens or network access.
+
+## Report Output
+
+Markdown reports include:
+
+- Root Cause
+- Evidence
+- Suggested Fix
+- Auto-fix Eligibility
+- Risk
+- Optional repository context
+- Optional GitHub workflow/job metadata
+
+Output is redacted again before rendering.
+
+## Diagnosis Provider
+
+The only available provider is `mock`:
+
+```sh
+pnpm ci-doctor analyze \
+  --logs examples/fixtures/pytest-failure.log \
+  --provider mock \
+  --format markdown
 ```
 
 Unsupported providers fail locally without external calls:
 
 ```sh
-pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --provider openai --format markdown
+pnpm ci-doctor analyze \
+  --logs examples/fixtures/pytest-failure.log \
+  --provider openai \
+  --format markdown
 ```
 
-The expected result is a non-zero exit with a clear unsupported-provider message.
+## GitHub Action
 
-## Read-only GitHub Demo
-
-Phase 2A can read failed jobs from a workflow run, plus a pull request diff:
-
-```sh
-GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --format markdown
-```
-
-By default, `--run-id` lists workflow jobs and downloads only jobs with failed-style conclusions such as `failure`, `cancelled`, or `timed_out`. You can choose jobs explicitly by exact name:
-
-```sh
-GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --job-name "test (3.11)"
-```
-
-For broad debugging, you can include every job in the run:
-
-```sh
-GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --run-id 123 --pr 456 --all-jobs
-```
-
-For a single job log:
-
-```sh
-GITHUB_TOKEN=... pnpm ci-doctor analyze-github --repo owner/repo --job-id 789 --pr 456 --format markdown
-```
-
-`GITHUB_TOKEN` must have read access to the repository, Actions jobs/logs, and pull request metadata. The command prints the diagnosis to stdout and exits non-zero for invalid arguments, missing tokens, missing selected jobs, or GitHub API read failures.
-
-Markdown and JSON output include bounded GitHub metadata when available: repository, workflow run id, pull request number, and selected workflow jobs. GitHub API errors include the requested resource, HTTP status, and response message so permission or selection problems are easier to fix.
-
-If the repository is checked out locally, add `--repo-root .` to include bounded source snippets around changed-file hunks. This is local filesystem reading only; it does not fetch source files from GitHub or modify the checkout.
-
-## GitHub Action Dry Run
-
-The repository includes a release-preview `action.yml`, but it is intentionally dry-run only. It prints a safety summary and command preview; it does not fetch GitHub logs, post comments, rerun workflows, create branches, create commits, or modify repositories.
-
-```yaml
-name: CI Doctor Dry Run
-
-on:
-  workflow_dispatch:
-
-jobs:
-  dry-run:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: badoll/ci-doctor-agent@v0.1.0
-        with:
-          mode: dry-run
-          delivery-mode: dry-run
-          provider: mock
-          repo: owner/repo
-          run-id: "123"
-          pr: "456"
-```
-
-Real diagnosis still runs through the CLI commands above. The Action integration is a safe dry-run boundary for release previews, not a posting or workflow-rerun implementation.
-
-## Release Packaging Check
-
-The monorepo root remains `private: true`. The preview CLI package is `@ci-doctor/cli`, which exposes the `ci-doctor` bin and packs built `dist` files.
-
-```sh
-pnpm build
-pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
-```
-
-This produces a local tarball only. Do not run `npm publish` or publish a real package as part of local validation.
-
-## Current Scope
-
-Included:
-
-- TypeScript pnpm workspace
-- offline local CLI
-- read-only GitHub ingestion CLI
-- bounded GitHub job metadata in context and reports
-- bounded local repository context around changed files
-- explicit mock-only diagnosis provider boundary
-- dry-run/fake PR comment rendering and delivery boundary
-- expanded Patch Guard for unsafe proposal screening
-- release-preview package metadata and CLI bin packaging
-- dry-run GitHub Action metadata and runner
-- deterministic log parser
-- secret redaction
-- failure context builder
-- mock diagnosis provider
-- markdown report renderer
-- heuristic patch guard
-- local fixtures and Vitest coverage
-
-Fixture logs currently cover pytest, Vitest/Jest, TypeScript, ESLint, dependency, build, and infrastructure-style failures.
-
-Not included:
-
-- live pull request comments
-- real pull request comment posting
-- real LLM calls
-- automatic patch generation
-- automatic patch application
-- automatic repository modification
-- automatic branch or commit creation
-- automatic workflow reruns
-- non-dry-run GitHub Action behavior
-- Docker sandboxing
-- MCP integrations
-- database storage
-- web dashboard
-
-## Future Roadmap
-
-- Continue release packaging polish, including install-from-tarball smoke checks.
-- Continue CLI UX polish for stable help, errors, and JSON output contracts.
-- Continue GitHub Action dry-run hardening with offline fixtures and clearer summaries.
-- Add a real diagnosis provider only behind strict redaction and explicit opt-in.
-- Keep future patch proposals human-reviewed and Patch Guard screened before any viability claim.
-
-## Future GitHub Action Usage
-
-Non-dry-run Action behavior is planned for a later phase and must remain opt-in:
+The repository includes `action.yml` for safe read-only diagnosis in GitHub Actions. In `diagnose` mode, the Action reads failed workflow job logs and, when a PR number is available, the matching PR diff. It renders the Markdown report to GitHub Actions Step Summary by default.
 
 ```yaml
 name: CI Doctor
@@ -187,16 +167,115 @@ on:
     workflows: ["CI"]
     types: [completed]
 
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
 jobs:
   diagnose:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: badoll/ci-doctor-agent@v1
+      - uses: badoll/ci-doctor-agent@v0.1.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
-          mode: dry-run
-          delivery-mode: dry-run
+          mode: diagnose
+          delivery: step-summary
           provider: mock
 ```
 
-This example is future-facing only. The current implementation does not post comments, rerun workflows, create branches, create commits, or modify remote repositories.
+For `workflow_run` events, CI Doctor reads `workflow_run.id` automatically and tries `workflow_run.pull_requests[0].number` for the PR diff. Explicit `repo`, `run-id`, `job-id`, and `pr` inputs override event values.
+
+Manual diagnosis with explicit IDs:
+
+```yaml
+- uses: badoll/ci-doctor-agent@v0.1.0
+  env:
+    GITHUB_TOKEN: ${{ github.token }}
+  with:
+    mode: diagnose
+    delivery: step-summary
+    provider: mock
+    repo: owner/repo
+    run-id: "123"
+    pr: "456"
+```
+
+If CI Doctor cannot determine a PR number, it still diagnoses the logs, omits the diff, and marks the PR diff unavailable in the report. Supported delivery targets are `step-summary`, `stdout`, and `file`; `output-file` can also write a report copy. The Action does not post PR comments, rerun workflows, create branches, push commits, or modify repository files.
+
+Dry-run mode remains available:
+
+```yaml
+- uses: badoll/ci-doctor-agent@v0.1.0
+  with:
+    mode: dry-run
+    delivery: stdout
+    provider: mock
+    repo: owner/repo
+    run-id: "123"
+    pr: "456"
+```
+
+## Patch Guard
+
+Patch Guard checks diff text for unsafe patterns that weaken CI. It does not generate, apply, or commit patches.
+
+It detects patterns such as:
+
+- `test.skip`, `it.skip`, `describe.skip`
+- focused tests such as `.only`
+- `pytest.mark.skip` and `pytest.mark.xfail`
+- `continue-on-error: true`
+- `|| true` in test, lint, build, or typecheck commands
+- deleted test or workflow files
+- removed CI quality steps
+- obvious coverage threshold lowering
+- lint/typecheck suppression comments
+
+## Local Validation
+
+```sh
+pnpm build
+pnpm test
+pnpm typecheck
+pnpm lint
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --format markdown
+pnpm ci-doctor analyze --logs examples/fixtures/pytest-failure.log --diff examples/fixtures/pr-auth.diff --json
+pnpm test -- packages/patch-guard/src/index.test.ts
+```
+
+Local package artifact check:
+
+```sh
+pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+```
+
+This creates a local tarball only. It does not publish.
+
+## Project Structure
+
+```text
+apps/
+  cli/              CLI entrypoint
+  action/           safe GitHub Action diagnosis runner
+packages/
+  core/             shared domain types
+  log-parser/       log parsing and secret redaction
+  context-builder/  failure context pack construction
+  agent-core/       diagnosis provider boundary and mock provider
+  reporter/         markdown and PR-comment-style rendering
+  patch-guard/      unsafe diff detection
+  github-client/    read-only GitHub client and fake/dry-run PR comment boundary
+examples/fixtures/  offline logs and diffs for tests and demos
+docs/               architecture and safety notes
+```
+
+## Roadmap
+
+- More stable CLI UX and JSON output contracts
+- Fuller install-from-tarball smoke checks
+- Stronger GitHub Action workflow fixtures
+- Explicit opt-in design for real LLM providers
+- Human-reviewed patch proposal workflows

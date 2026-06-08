@@ -18,7 +18,23 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@20.19.41)
 
-  apps/action: {}
+  apps/action:
+    dependencies:
+      '@ci-doctor/agent-core':
+        specifier: workspace:*
+        version: link:../../packages/agent-core
+      '@ci-doctor/context-builder':
+        specifier: workspace:*
+        version: link:../../packages/context-builder
+      '@ci-doctor/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ci-doctor/github-client':
+        specifier: workspace:*
+        version: link:../../packages/github-client
+      '@ci-doctor/reporter':
+        specifier: workspace:*
+        version: link:../../packages/reporter
 
   apps/cli:
     dependencies:
