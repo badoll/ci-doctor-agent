@@ -118,9 +118,9 @@ The provider boundary exists so future real providers can be added behind explic
 
 ## Report Delivery Boundary
 
-The reporter can render markdown reports and a PR-comment body from an already redacted markdown report. The PR comment body includes `<!-- ci-doctor-agent:diagnosis-report -->`, a safety footer, and a size limit. CLI output stays on stdout. The GitHub Action can write reports to GitHub Actions Step Summary, stdout, a local file, or an explicit PR comment.
+The reporter can render markdown reports and a PR-comment body from an already redacted markdown report. The PR comment body starts with `<!-- ci-doctor-agent:diagnosis-report -->`, includes a safety footer, and has a size limit. CLI output stays on stdout. The GitHub Action can write reports to GitHub Actions Step Summary, stdout, a local file, or an explicit PR comment.
 
-Real PR comment delivery is idempotent: list issue comments, update the first CI Doctor marker comment when present, otherwise create one.
+Real PR comment delivery is idempotent: list issue comments, update the first CI Doctor comment whose body starts with the marker, otherwise create one. Human comments that include the marker later in the body are not treated as CI Doctor-owned comments.
 
 ## GitHub Action Boundary
 
@@ -137,7 +137,7 @@ Real PR comment delivery is idempotent: list issue comments, update the first CI
 - `GITHUB_TOKEN`
 - inputs for `repo`, `run-id`, `job-id`, `pr`, `repo-root`, and `output-file`
 
-For `workflow_run` events, the action uses `workflow_run.id` as the default run id and tries `workflow_run.pull_requests[0].number` as the default PR number. Explicit inputs override event defaults. If no PR number is available, the action still diagnoses logs and marks the PR diff unavailable.
+Repository resolution is explicit `repo` input, then `GITHUB_REPOSITORY`, then event defaults from `workflow_run.repository.full_name` or `repository.full_name`. For `workflow_run` events, the action uses `workflow_run.id` as the default run id and tries `workflow_run.pull_requests[0].number` as the default PR number. Explicit `run-id`, `job-id`, and `pr` inputs override event defaults. If no PR number is available, or if reading the PR diff fails because of permissions, fork restrictions, 403, or 404 responses, the action still diagnoses logs and marks the PR diff unavailable with a redacted reason.
 
 `delivery=pr-comment` is explicit opt-in. It requires a PR number and comment write permission for the issue comments REST endpoints. When `GITHUB_STEP_SUMMARY` is available, the action writes a Step Summary copy before attempting the comment. Missing PR numbers and GitHub write failures fall back to Step Summary when possible; missing PR numbers without a Step Summary fallback fail clearly.
 
@@ -155,4 +155,7 @@ Local package check:
 
 ```sh
 pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+pnpm package-smoke
 ```
+
+`pnpm package-smoke` packs the workspace packages into `/private/tmp`, installs the packaged CLI from local tarballs in an isolated temporary directory, and runs fixture diagnosis without network access.

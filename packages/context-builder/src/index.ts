@@ -19,6 +19,7 @@ export interface BuildFailureContextInput {
   prTitle?: string;
   baseRef?: string;
   headRef?: string;
+  prDiffUnavailableReason?: string;
   workflowJobs?: WorkflowJobContext[];
   repositoryContext?: RepositoryContext;
   source?: FailureContextPack["source"];
@@ -52,10 +53,13 @@ export function buildFailureContextPack(input: BuildFailureContextInput): Failur
   const maxDiffChars = input.maxDiffChars ?? defaultContextBudgets.maxDiffChars;
   const redactedLog = redactSecrets(input.rawLog);
   const redactedDiff = input.diff ? redactSecrets(input.diff) : undefined;
+  const redactedDiffUnavailableReason = input.prDiffUnavailableReason
+    ? redactSecrets(input.prDiffUnavailableReason)
+    : undefined;
   const compactLogExcerpt = truncateMiddle(redactedLog.text, maxLogChars);
   const compactDiffExcerpt = redactedDiff ? truncateMiddle(redactedDiff.text, maxDiffChars) : undefined;
   const changedFiles = input.diff ? parseChangedFiles(input.diff) : [];
-  const pr = buildPullRequestContext(input, changedFiles, compactDiffExcerpt);
+  const pr = buildPullRequestContext(input, changedFiles, compactDiffExcerpt, redactedDiffUnavailableReason?.text);
   const repositoryContext = input.repositoryContext ? copyAndRedactRepositoryContext(input.repositoryContext) : undefined;
 
   return {
@@ -68,7 +72,10 @@ export function buildFailureContextPack(input: BuildFailureContextInput): Failur
     signals: parseLog(compactLogExcerpt),
     compactLogExcerpt,
     redactionCount:
-      redactedLog.redactionCount + (redactedDiff?.redactionCount ?? 0) + (repositoryContext?.redactionCount ?? 0),
+      redactedLog.redactionCount +
+      (redactedDiff?.redactionCount ?? 0) +
+      (redactedDiffUnavailableReason?.redactionCount ?? 0) +
+      (repositoryContext?.redactionCount ?? 0),
     tokenBudget: {
       maxLogChars,
       maxDiffChars
@@ -368,9 +375,10 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 function buildPullRequestContext(
   input: BuildFailureContextInput,
   changedFiles: string[],
-  diffExcerpt: string | undefined
+  diffExcerpt: string | undefined,
+  diffUnavailableReason: string | undefined
 ): PullRequestContext | undefined {
-  if (!input.diff && input.prNumber === undefined && changedFiles.length === 0) {
+  if (!input.diff && input.prNumber === undefined && changedFiles.length === 0 && !diffUnavailableReason) {
     return undefined;
   }
 
@@ -380,6 +388,7 @@ function buildPullRequestContext(
     baseRef: input.baseRef,
     headRef: input.headRef,
     changedFiles,
-    diffExcerpt
+    diffExcerpt,
+    diffUnavailableReason
   };
 }

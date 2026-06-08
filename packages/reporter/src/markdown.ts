@@ -100,7 +100,10 @@ function renderContextSummary(context: FailureContextPack | undefined): string {
     context.repo ? `- Repository: ${context.repo}` : undefined,
     context.runId ? `- Workflow Run: ${context.runId}` : undefined,
     context.pr?.number ? `- Pull Request: #${context.pr.number}` : undefined,
-    jobSummary ? `- Jobs: ${jobSummary}` : undefined
+    jobSummary ? `- Jobs: ${jobSummary}` : undefined,
+    context.pr?.diffUnavailableReason
+      ? `- Pull Request Diff: Unavailable (${context.pr.diffUnavailableReason})`
+      : undefined
   ].filter(Boolean);
 
   return `${metadata.join("\n")}${metadata.length > 0 ? "\n" : ""}- Changed Files: ${changedFileSummary}${extraCount}

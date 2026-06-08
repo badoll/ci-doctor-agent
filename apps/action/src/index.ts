@@ -122,7 +122,7 @@ type DiffResult =
     }
   | {
       diff?: undefined;
-      pullNumber?: undefined;
+      pullNumber?: number;
       unavailableReason: string;
     };
 
@@ -288,6 +288,7 @@ export async function runActionDiagnose(
     workflowJobs: logResult.workflowJobs,
     repositoryContext,
     prNumber: diffResult.pullNumber,
+    prDiffUnavailableReason: diffResult.unavailableReason,
     source: "github-actions"
   });
   const report = await createDiagnosisProvider({ provider: request.provider }).diagnose(context);
@@ -375,11 +376,18 @@ async function fetchOptionalPullRequestDiff(
     };
   }
 
-  const result = await client.fetchPullRequestDiff({ repository, pullNumber });
-  return {
-    diff: result.diff,
-    pullNumber: result.pullNumber
-  };
+  try {
+    const result = await client.fetchPullRequestDiff({ repository, pullNumber });
+    return {
+      diff: result.diff,
+      pullNumber: result.pullNumber
+    };
+  } catch (error) {
+    return {
+      pullNumber,
+      unavailableReason: safeStatusMessage(error)
+    };
+  }
 }
 
 async function fetchSelectedWorkflowRunJobLogs(

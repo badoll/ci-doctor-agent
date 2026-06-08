@@ -16,7 +16,7 @@ inputs:
     required: false
     default: mock
   repo:
-    description: Repository slug in owner/repo format. Defaults to GITHUB_REPOSITORY.
+    description: Repository slug in owner/repo format. Defaults to GITHUB_REPOSITORY, then event repository defaults.
     required: false
   run-id:
     description: Workflow run id to diagnose. Defaults to workflow_run.id for workflow_run events.

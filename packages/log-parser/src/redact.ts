@@ -10,12 +10,7 @@ const rules: RedactionRule[] = [
   {
     label: "github-token",
     replacement: "[REDACTED:github-token]",
-    pattern: /\bghp_[A-Za-z0-9_]{20,}\b/g
-  },
-  {
-    label: "github-token",
-    replacement: "[REDACTED:github-token]",
-    pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g
+    pattern: /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g
   },
   {
     label: "openai-key",

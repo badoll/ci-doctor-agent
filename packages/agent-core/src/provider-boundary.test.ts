@@ -25,7 +25,7 @@ describe("provider boundary", () => {
       pr: {
         number: 456,
         changedFiles: ["src/auth.ts"],
-        diffExcerpt: "+OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz123456"
+        diffExcerpt: "+OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz123456\n+ghu_1234567890abcdefghijklmnopqrstuvwxyz"
       },
       repositoryContext: {
         redactionCount: 0,
@@ -41,7 +41,7 @@ describe("provider boundary", () => {
             status: "included",
             startLine: 1,
             endLine: 2,
-            excerpt: "1 | token=raw-secret-value\n2 | return 200",
+            excerpt: "1 | ghs_1234567890abcdefghijklmnopqrstuvwxyz\n2 | return 200",
             truncated: false
           }
         ]
@@ -52,11 +52,12 @@ describe("provider boundary", () => {
           title: "pytest test failure",
           message: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890",
           file: "tests/test_auth.py",
-          rawExcerpt: "FAILED with token=raw-secret-value",
+          rawExcerpt: "FAILED with ghr_1234567890abcdefghijklmnopqrstuvwxyz",
           confidence: 0.9
         }
       ],
-      compactLogExcerpt: "GITHUB_TOKEN=github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE",
+      compactLogExcerpt:
+        "GITHUB_TOKEN=github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE\nTOKEN=gho_1234567890abcdefghijklmnopqrstuvwxyz",
       redactionCount: 0,
       tokenBudget: {
         maxLogChars: 20000,
@@ -71,7 +72,10 @@ describe("provider boundary", () => {
     expect(rendered).toContain("Changed Files: src/auth.ts");
     expect(rendered).toContain("File 1: src/auth.ts lines 1-2");
     expect(rendered).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
-    expect(rendered).not.toContain("raw-secret-value");
+    expect(rendered).not.toContain("gho_1234567890abcdefghijklmnopqrstuvwxyz");
+    expect(rendered).not.toContain("ghu_1234567890abcdefghijklmnopqrstuvwxyz");
+    expect(rendered).not.toContain("ghs_1234567890abcdefghijklmnopqrstuvwxyz");
+    expect(rendered).not.toContain("ghr_1234567890abcdefghijklmnopqrstuvwxyz");
     expect(rendered).not.toContain("github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE");
     expect(rendered).not.toContain("abcdefghijklmnopqrstuvwxyz1234567890");
   });

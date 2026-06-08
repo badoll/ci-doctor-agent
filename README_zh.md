@@ -189,7 +189,7 @@ jobs:
           provider: mock
 ```
 
-对于 `workflow_run` event，CI Doctor 会自动读取 `workflow_run.id`，并尝试从 `workflow_run.pull_requests[0].number` 获取 PR number。显式传入的 `repo`、`run-id`、`job-id` 和 `pr` 优先于 event。
+仓库解析顺序是：显式 `repo` input > `GITHUB_REPOSITORY` > workflow event defaults。对于 `workflow_run` event，CI Doctor 会自动读取 `workflow_run.id`，并尝试从 `workflow_run.pull_requests[0].number` 获取 PR number。显式传入的 `run-id`、`job-id` 和 `pr` 优先于 event。
 
 也可以手动传入明确 ID：
 
@@ -206,7 +206,7 @@ jobs:
     pr: "456"
 ```
 
-如需显式 upsert PR comment，设置 `delivery: pr-comment` 并授予 comment 写权限。CI Doctor 使用 issue comments REST endpoints，因此 comment upsert 需要 `issues: write`；读取 PR diff 仍使用 `pull-requests: read`。评论内容来自已经脱敏的 Markdown 报告，带固定 marker `<!-- ci-doctor-agent:diagnosis-report -->`，并且会先查找已有 marker 评论再 update，否则 create，避免重复刷屏。
+如需显式 upsert PR comment，设置 `delivery: pr-comment` 并授予 comment 写权限。CI Doctor 使用 issue comments REST endpoints，因此 comment upsert 需要 `issues: write`；读取 PR diff 仍使用 `pull-requests: read`。评论内容来自已经脱敏的 Markdown 报告，并以固定 marker `<!-- ci-doctor-agent:diagnosis-report -->` 开头；重复运行时只会 update 以该 marker 开头的 CI Doctor 评论，否则 create 新评论，避免误更新仅引用 marker 的人工评论。
 
 ```yaml
 permissions:
@@ -225,7 +225,7 @@ steps:
       provider: mock
 ```
 
-对于 `delivery=pr-comment`，如果 `GITHUB_STEP_SUMMARY` 可用，CI Doctor 仍会写一份 Step Summary 副本。如果没有 PR number，或 GitHub 因权限、fork PR、403、404 等拒绝写 comment，Action 会明确说明 PR comment unavailable，并在可行时安全降级到 Step Summary。没有 PR number 且没有 Step Summary fallback 时，Action 会明确失败。
+对于 `delivery=pr-comment`，如果 `GITHUB_STEP_SUMMARY` 可用，CI Doctor 仍会写一份 Step Summary 副本。如果 PR diff 因权限、fork PR、403、404 等原因无法读取，诊断会继续基于 logs 进行，并在报告中用脱敏原因标记 PR diff unavailable。如果没有 PR number，或 GitHub 拒绝写 comment，Action 会明确说明 PR comment unavailable，并在可行时安全降级到 Step Summary。没有 PR number 且没有 Step Summary fallback 时，Action 会明确失败。
 
 支持的交付方式是 `step-summary`、`stdout`、`file` 和显式 `pr-comment`；`output-file` 也可以写一份报告副本。Action 不会 rerun workflow、不会创建 branch、不会创建 pull request、不会 push commit、不会修改仓库文件，也不会调用真实 LLM provider。
 
@@ -287,9 +287,10 @@ pnpm test -- packages/patch-guard/src/index.test.ts
 
 ```sh
 pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+pnpm package-smoke
 ```
 
-这只会生成本地 tarball，不会 publish。
+这些检查只会生成本地 tarball，不会 publish。`pnpm package-smoke` 会把 workspace packages pack 到 `/private/tmp`，在隔离临时目录中从本地 tarball 安装 CLI，并离线运行 fixture 诊断。
 
 ## 项目结构
 
@@ -312,7 +313,7 @@ docs/               architecture and safety notes
 ## Roadmap
 
 - 更稳定的 CLI UX 和 JSON output contract
-- 更完整的 tarball install smoke checks
+- 更强的 package provenance 和 release metadata checks
 - 更强的 GitHub Action workflow fixtures
 - 真实 LLM provider 的显式 opt-in 设计
 - 人类审阅优先的 patch proposal workflow

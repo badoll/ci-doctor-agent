@@ -25,7 +25,8 @@
     "lint": "tsc -b tsconfig.json --pretty false",
     "test": "vitest run",
     "ci-doctor": "node apps/cli/dist/index.js",
-    "pack:cli": "pnpm --filter @ci-doctor/cli pack"
+    "pack:cli": "pnpm --filter @ci-doctor/cli pack",
+    "package-smoke": "node scripts/package-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.17.10",

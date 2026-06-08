@@ -7,14 +7,14 @@ describe("markdown reporter", () => {
     const report: DiagnosisReport = {
       failureKind: "test",
       confidence: 0.9,
-      rootCause: "A test failed with token=raw-secret-value",
+      rootCause: "A test failed with token=raw-secret-value and gho_1234567890abcdefghijklmnopqrstuvwxyz",
       evidence: [
         {
           title: "pytest failure",
           message: "Assertion failed",
           file: "tests/test_auth.py",
           line: 42,
-          excerpt: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890",
+          excerpt: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890 ghu_1234567890abcdefghijklmnopqrstuvwxyz",
           confidence: 0.9
         }
       ],
@@ -33,6 +33,8 @@ describe("markdown reporter", () => {
     expect(markdown).toContain("## Risk");
     expect(markdown).not.toContain("raw-secret-value");
     expect(markdown).not.toContain("abcdefghijklmnopqrstuvwxyz1234567890");
+    expect(markdown).not.toContain("gho_1234567890abcdefghijklmnopqrstuvwxyz");
+    expect(markdown).not.toContain("ghu_1234567890abcdefghijklmnopqrstuvwxyz");
   });
 
   it("includes local context summary when provided", () => {
@@ -90,7 +92,8 @@ describe("markdown reporter", () => {
       ],
       pr: {
         number: 456,
-        changedFiles: ["tests/test_auth.py"]
+        changedFiles: ["tests/test_auth.py"],
+        diffUnavailableReason: "403 for ghs_1234567890abcdefghijklmnopqrstuvwxyz"
       },
       signals: [],
       compactLogExcerpt: "",
@@ -106,6 +109,8 @@ describe("markdown reporter", () => {
     expect(markdown).toContain("Repository: octo-org/octo-repo");
     expect(markdown).toContain("Workflow Run: 123");
     expect(markdown).toContain("Pull Request: #456");
+    expect(markdown).toContain("Pull Request Diff: Unavailable");
+    expect(markdown).not.toContain("ghs_1234567890abcdefghijklmnopqrstuvwxyz");
     expect(markdown).toContain("Jobs: CI / test (#101, failure)");
   });
 

@@ -189,7 +189,7 @@ jobs:
           provider: mock
 ```
 
-For `workflow_run` events, CI Doctor reads `workflow_run.id` automatically and tries `workflow_run.pull_requests[0].number` for the PR diff. Explicit `repo`, `run-id`, `job-id`, and `pr` inputs override event values.
+Repository resolution is `repo` input, then `GITHUB_REPOSITORY`, then workflow event defaults. For `workflow_run` events, CI Doctor reads `workflow_run.id` automatically and tries `workflow_run.pull_requests[0].number` for the PR diff. Explicit `run-id`, `job-id`, and `pr` inputs override event values.
 
 Manual diagnosis with explicit IDs:
 
@@ -206,7 +206,7 @@ Manual diagnosis with explicit IDs:
     pr: "456"
 ```
 
-To explicitly upsert a PR comment, set `delivery: pr-comment` and grant comment write permission. CI Doctor uses the issue comments REST endpoints, so `issues: write` is required for the comment upsert; `pull-requests: read` is still used for PR diff reading. The comment body is rendered from the redacted Markdown report, includes the fixed marker `<!-- ci-doctor-agent:diagnosis-report -->`, and is created or updated idempotently so repeated runs do not spam the PR.
+To explicitly upsert a PR comment, set `delivery: pr-comment` and grant comment write permission. CI Doctor uses the issue comments REST endpoints, so `issues: write` is required for the comment upsert; `pull-requests: read` is still used for PR diff reading. The comment body is rendered from the redacted Markdown report, starts with the fixed marker `<!-- ci-doctor-agent:diagnosis-report -->`, and is created or updated idempotently so repeated runs do not spam the PR. Existing comments are updated only when that marker appears at the start of the comment body; human comments that merely quote the marker are left untouched.
 
 ```yaml
 permissions:
@@ -225,7 +225,7 @@ steps:
       provider: mock
 ```
 
-For `delivery=pr-comment`, CI Doctor also writes a Step Summary copy when `GITHUB_STEP_SUMMARY` is available. If no PR number is available, or GitHub refuses the write because of permissions, fork restrictions, 403, or 404 responses, the Action reports that the PR comment is unavailable and safely falls back to Step Summary when possible. If no Step Summary fallback exists for a missing PR number, the Action fails clearly.
+For `delivery=pr-comment`, CI Doctor also writes a Step Summary copy when `GITHUB_STEP_SUMMARY` is available. If a PR diff cannot be read because of permissions, fork restrictions, 403, or 404 responses, diagnosis continues from logs and the report marks the PR diff unavailable with a redacted reason. If no PR number is available, or GitHub refuses the comment write, the Action reports that the PR comment is unavailable and safely falls back to Step Summary when possible. If no Step Summary fallback exists for a missing PR number, the Action fails clearly.
 
 Supported delivery targets are `step-summary`, `stdout`, `file`, and explicit `pr-comment`; `output-file` can also write a report copy. The Action does not rerun workflows, create branches, create pull requests, push commits, modify repository files, or call real LLM providers.
 
@@ -287,9 +287,10 @@ Local package artifact check:
 
 ```sh
 pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+pnpm package-smoke
 ```
 
-This creates a local tarball only. It does not publish.
+These checks create local tarballs only. `pnpm package-smoke` packs the workspace packages into `/private/tmp`, installs the CLI from local tarballs in an isolated temporary directory, and runs fixture diagnosis without network access. It does not publish.
 
 ## Project Structure
 
@@ -312,7 +313,7 @@ docs/               architecture and safety notes
 ## Roadmap
 
 - More stable CLI UX and JSON output contracts
-- Fuller install-from-tarball smoke checks
+- Stronger package provenance and release metadata checks
 - Stronger GitHub Action workflow fixtures
 - Explicit opt-in design for real LLM providers
 - Human-reviewed patch proposal workflows

@@ -7,9 +7,16 @@ describe("log parser", () => {
   });
 
   it("redacts common secrets", () => {
-    const input = [
+    const modernGitHubTokens = [
       "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-      "github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE",
+      "gho_1234567890abcdefghijklmnopqrstuvwxyz",
+      "ghu_1234567890abcdefghijklmnopqrstuvwxyz",
+      "ghs_1234567890abcdefghijklmnopqrstuvwxyz",
+      "ghr_1234567890abcdefghijklmnopqrstuvwxyz",
+      "github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE"
+    ];
+    const input = [
+      ...modernGitHubTokens,
       "sk-abcdefghijklmnopqrstuvwxyz123456",
       "AKIA1234567890ABCDEF",
       "Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890",
@@ -21,8 +28,9 @@ describe("log parser", () => {
 
     const result = redactSecrets(input);
     expect(result.redactionCount).toBeGreaterThanOrEqual(8);
-    expect(result.text).not.toContain("ghp_1234567890abcdefghijklmnopqrstuvwxyz");
-    expect(result.text).not.toContain("github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE");
+    for (const token of modernGitHubTokens) {
+      expect(result.text).not.toContain(token);
+    }
     expect(result.text).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     expect(result.text).not.toContain("AKIA1234567890ABCDEF");
     expect(result.text).not.toContain("abcdefghijklmnopqrstuvwxyz1234567890");

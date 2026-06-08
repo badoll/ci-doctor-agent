@@ -41,6 +41,8 @@ describe("pull request comment renderer", () => {
     const body = renderPullRequestCommentBody(`# CI Doctor Report
 
 token=raw-secret-value
+ghr_1234567890abcdefghijklmnopqrstuvwxyz
+github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE
 
 ## Suggested Fix
 Review the failing test.`);
@@ -48,6 +50,8 @@ Review the failing test.`);
     expect(body).toContain(PULL_REQUEST_COMMENT_MARKER);
     expect(body).toContain("Review the failing test.");
     expect(body).not.toContain("raw-secret-value");
+    expect(body).not.toContain("ghr_1234567890abcdefghijklmnopqrstuvwxyz");
+    expect(body).not.toContain("github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCDE");
   });
 
   it("limits long comment bodies and points readers to the full report", () => {

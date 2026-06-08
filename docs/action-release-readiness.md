@@ -32,7 +32,7 @@ jobs:
           provider: mock
 ```
 
-PR comments require explicit `delivery: pr-comment` and `issues: write`. The Action upserts one issue comment with the fixed marker `<!-- ci-doctor-agent:diagnosis-report -->`.
+PR comments require explicit `delivery: pr-comment` and `issues: write`. The Action upserts one issue comment whose body starts with the fixed marker `<!-- ci-doctor-agent:diagnosis-report -->`.
 
 ```yaml
 permissions:
@@ -67,15 +67,21 @@ steps:
 
 ## Event Defaults
 
-For `workflow_run` events, CI Doctor reads these defaults:
+Repository resolution is:
 
-- repository: `workflow_run.repository.full_name`, then `repository.full_name`, then `GITHUB_REPOSITORY`
+1. explicit `repo` input
+2. `GITHUB_REPOSITORY`
+3. workflow event defaults
+
+For `workflow_run` events, CI Doctor reads these event defaults:
+
+- repository: `workflow_run.repository.full_name`, then `repository.full_name`
 - run id: `workflow_run.id`, then `workflow_run.run_id`
 - PR number: first positive `workflow_run.pull_requests[0].number`
 
 Explicit inputs override event defaults:
 
-- `repo` overrides event and `GITHUB_REPOSITORY`
+- `repo` overrides `GITHUB_REPOSITORY` and event defaults
 - `run-id` overrides `workflow_run.id`
 - `job-id` selects one job log and overrides run selection
 - `pr` overrides the workflow event PR number
@@ -98,6 +104,7 @@ The PR comment path uses GitHub issue-comment REST endpoints because GitHub repr
 - `delivery=pr-comment` writes a Step Summary copy first when `GITHUB_STEP_SUMMARY` is available.
 - If `delivery=pr-comment` has no PR number, the Action falls back to Step Summary when possible.
 - If no PR number is available and no Step Summary fallback exists, the Action fails clearly.
+- If PR diff reading fails because of permissions, fork restrictions, 403, or 404 responses, diagnosis continues from logs and the report marks the PR diff unavailable with a redacted reason.
 - If GitHub refuses comment writes because of fork PR restrictions, insufficient permissions, 403, or 404 responses, the Action reports the comment as unavailable and falls back to Step Summary when possible.
 - GitHub API error messages are redacted before they are written to stdout or Step Summary.
 
@@ -106,7 +113,7 @@ The PR comment path uses GitHub issue-comment REST endpoints because GitHub repr
 The Action may:
 
 - read workflow jobs and logs
-- read a pull request diff when a PR number is available
+- read a pull request diff when a PR number is available, or mark it unavailable without failing diagnosis when the read is refused
 - write Step Summary, stdout, or a configured local output file
 - explicitly upsert one marked PR diagnosis comment when `delivery=pr-comment`
 
@@ -137,6 +144,7 @@ pnpm test -- packages/github-client/src/index.test.ts
 pnpm test -- packages/reporter/src/pr-comment.test.ts
 pnpm test -- apps/cli/src/index.test.ts
 pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+pnpm package-smoke
 ```
 
 Unsupported real providers should fail locally without external calls:
@@ -175,6 +183,16 @@ INPUT_MODE=dry-run INPUT_PROVIDER=openai node apps/action/dist/index.js
 
 That command is expected to exit non-zero with a clear provider error.
 
+## Isolated Package Smoke
+
+The package smoke check is local and deterministic:
+
+```sh
+pnpm package-smoke
+```
+
+It packs the workspace packages into `/private/tmp`, installs the packaged CLI from local tarballs in an isolated temporary directory, and runs fixture diagnosis without network access. It does not publish, tag, push, or create a release.
+
 ## Release Gate
 
 Before release, confirm:
@@ -184,6 +202,7 @@ Before release, confirm:
 - `action.yml` still uses `node20` and `apps/action/dist/index.js`.
 - Default Action inputs remain `provider=mock` and `delivery=step-summary`.
 - `delivery=pr-comment` remains explicit opt-in.
+- Existing PR comments are updated only when the CI Doctor marker is at the start of the comment body.
 - Real GitHub write APIs remain isolated to `packages/github-client`.
 - CLI real PR comment posting remains unavailable.
 - No push, tag, release, workflow rerun, branch creation, PR creation, ref update, or repository file modification is performed as part of readiness.

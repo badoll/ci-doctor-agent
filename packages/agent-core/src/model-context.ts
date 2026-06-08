@@ -90,8 +90,11 @@ function renderPullRequest(context: FailureContextPack, maxDiffChars: number): s
   }
 
   const changedFiles = context.pr.changedFiles.length > 0 ? context.pr.changedFiles.join(", ") : "None detected";
+  const diffUnavailable = context.pr.diffUnavailableReason
+    ? `\nDiff: Unavailable (${context.pr.diffUnavailableReason})`
+    : "";
   const diff = context.pr.diffExcerpt ? `\nDiff Excerpt:\n${truncate(context.pr.diffExcerpt, maxDiffChars)}` : "";
-  return `## Pull Request Context\nChanged Files: ${changedFiles}${diff}`;
+  return `## Pull Request Context\nChanged Files: ${changedFiles}${diffUnavailable}${diff}`;
 }
 
 function renderRepositoryContext(context: FailureContextPack, maxExcerptChars: number): string {
@@ -140,8 +143,7 @@ function truncate(text: string, maxChars: number): string {
 
 function redactProviderBoundarySecrets(input: string): string {
   return input
-    .replace(/\bghp_[A-Za-z0-9_]{20,}\b/g, "[REDACTED:github-token]")
-    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED:github-token]")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[REDACTED:github-token]")
     .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED:openai-key]")
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:aws-key]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi, "Bearer [REDACTED:bearer-token]")

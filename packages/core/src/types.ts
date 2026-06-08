@@ -37,6 +37,7 @@ export interface PullRequestContext {
   headRef?: string;
   changedFiles: string[];
   diffExcerpt?: string;
+  diffUnavailableReason?: string;
 }
 
 export interface TokenBudget {

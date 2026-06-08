@@ -313,6 +313,65 @@ token=raw-secret-value`
     expect(stdout.join("\n")).not.toContain("# CI Doctor Report");
   });
 
+  it("continues diagnosis and PR comment delivery when PR diff reading is unavailable", async () => {
+    const dir = await createTempDir();
+    const summaryPath = join(dir, "step-summary.md");
+    await writeFile(summaryPath, "", "utf8");
+    const rawToken = "ghs_1234567890abcdefghijklmnopqrstuvwxyz";
+    const client = new FakeGitHubClient({
+      workflowJobLogs: {
+        [githubFixtureKey(repository, 777)]: `FAILED tests/test_auth.py::test_login - AssertionError
+token=raw-secret-value`
+      },
+      pullRequestDiffError: `Resource not accessible by integration for token=${rawToken}`
+    });
+    const stdout: string[] = [];
+
+    const result = await runAction(
+      {
+        INPUT_MODE: "diagnose",
+        INPUT_DELIVERY: "pr-comment",
+        INPUT_REPO: "octo-org/octo-repo",
+        INPUT_JOB_ID: "777",
+        INPUT_PR: "456",
+        GITHUB_STEP_SUMMARY: summaryPath
+      },
+      {
+        githubClient: client,
+        stdout: (message) => stdout.push(message)
+      }
+    );
+    const summary = await readFile(summaryPath, "utf8");
+    const comments = await client.listIssueComments({ repository, issueNumber: 456 });
+    const commentBody = comments[0]?.body ?? "";
+
+    if (result.mode !== "diagnose") {
+      throw new Error("Expected diagnose result.");
+    }
+    expect(result.summary).toEqual(
+      expect.objectContaining({
+        delivery: "pr-comment",
+        pr: 456,
+        diffAvailable: false,
+        posting: true,
+        prComment: expect.objectContaining({
+          posted: true,
+          action: "created"
+        })
+      })
+    );
+    expect(summary).toContain("Pull Request: #456");
+    expect(summary).toContain("Pull Request Diff: Unavailable");
+    expect(summary).toContain("Resource not accessible by integration");
+    expect(commentBody).toContain(PULL_REQUEST_COMMENT_MARKER);
+    expect(commentBody).toContain("Pull Request Diff: Unavailable");
+    expect(commentBody).toContain("Resource not accessible by integration");
+    expect(summary).not.toContain(rawToken);
+    expect(commentBody).not.toContain(rawToken);
+    expect(stdout.join("\n")).not.toContain(rawToken);
+    expect(result.summary.reportMarkdown).not.toContain(rawToken);
+  });
+
   it("updates an existing marked PR comment instead of creating duplicates", async () => {
     const dir = await createTempDir();
     const summaryPath = join(dir, "step-summary.md");

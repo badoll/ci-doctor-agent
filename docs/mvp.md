@@ -36,7 +36,7 @@ Included:
 - dry-run/fake delivery boundaries
 - Patch Guard unsafe diff detection
 - safe GitHub Action diagnose mode for Step Summary reports
-- explicit safe GitHub Action PR comment upsert with a fixed marker
+- explicit safe GitHub Action PR comment upsert with a fixed marker at the start of CI Doctor-owned comments
 - dry-run GitHub Action command preview
 
 Excluded:
@@ -50,7 +50,7 @@ Excluded:
 - background workers
 - database storage
 - web dashboard
-- non-dry-run PR comment posting or workflow reruns
+- non-opt-in PR comment posting, CLI PR comment posting, or workflow reruns
 
 ## Secret Handling
 
@@ -97,8 +97,9 @@ The GitHub Action entrypoint supports:
 - real GitHub access requires an operator-provided `GITHUB_TOKEN`
 - GitHub calls are isolated in `packages/github-client`
 - default delivery is `step-summary`; PR comments require explicit `delivery=pr-comment`
-- PR comment delivery uses only issue-comment list/create/update endpoints and a fixed marker
+- PR comment delivery uses only issue-comment list/create/update endpoints and a fixed marker at the start of CI Doctor-owned comments
 - missing PR numbers do not fail diagnosis; the report marks the PR diff unavailable
+- PR diff read failures from permissions, fork restrictions, 403, or 404 responses do not fail diagnosis; the report marks the PR diff unavailable with a redacted reason
 - missing PR numbers for `delivery=pr-comment` fall back to Step Summary when possible and fail clearly without a Step Summary fallback
 - workflow reruns, branch creation, commits, pushes, pull request creation, repository file modifications, and real LLM calls are not implemented
 
@@ -131,4 +132,5 @@ For local package readiness:
 
 ```sh
 pnpm --filter @ci-doctor/cli pack --pack-destination /private/tmp/ci-doctor-pack-check
+pnpm package-smoke
 ```

@@ -422,6 +422,7 @@ export interface FakeGitHubClientOptions {
   workflowRunLogs?: Record<string, string> | Map<string, string>;
   workflowJobLogs?: Record<string, string> | Map<string, string>;
   pullRequestDiffs?: Record<string, string> | Map<string, string>;
+  pullRequestDiffError?: string | Error;
   issueComments?: Record<string, GitHubIssueComment[]> | Map<string, GitHubIssueComment[]>;
   issueCommentWriteError?: string | Error;
 }
@@ -431,6 +432,7 @@ export class FakeGitHubClient implements GitHubClient {
   private readonly workflowRunLogs: Map<string, string>;
   private readonly workflowJobLogs: Map<string, string>;
   private readonly pullRequestDiffs: Map<string, string>;
+  private readonly pullRequestDiffError?: string | Error;
   private readonly issueComments: Map<string, GitHubIssueComment[]>;
   private readonly issueCommentWriteError?: string | Error;
   private nextIssueCommentId: number;
@@ -441,6 +443,7 @@ export class FakeGitHubClient implements GitHubClient {
     this.workflowRunLogs = toMap(options.workflowRunLogs);
     this.workflowJobLogs = toMap(options.workflowJobLogs);
     this.pullRequestDiffs = toMap(options.pullRequestDiffs);
+    this.pullRequestDiffError = options.pullRequestDiffError;
     this.issueComments = toIssueCommentMap(options.issueComments);
     this.issueCommentWriteError = options.issueCommentWriteError;
     this.nextIssueCommentId = nextIssueCommentId(this.issueComments);
@@ -491,6 +494,7 @@ export class FakeGitHubClient implements GitHubClient {
 
   async fetchPullRequestDiff(input: FetchPullRequestDiffInput): Promise<GitHubPullRequestDiffResult> {
     const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+    this.throwPullRequestDiffError();
     const key = githubFixtureKey(input.repository, pullNumber);
     const diff = this.pullRequestDiffs.get(key);
     if (diff === undefined) {
@@ -548,6 +552,16 @@ export class FakeGitHubClient implements GitHubClient {
 
   async upsertPullRequestComment(input: UpsertPullRequestCommentInput): Promise<UpsertPullRequestCommentResult> {
     return upsertPullRequestCommentWithClient(this, input);
+  }
+
+  private throwPullRequestDiffError(): void {
+    if (!this.pullRequestDiffError) {
+      return;
+    }
+    if (this.pullRequestDiffError instanceof Error) {
+      throw this.pullRequestDiffError;
+    }
+    throw new GitHubClientError(this.pullRequestDiffError);
   }
 
   private throwIssueCommentWriteError(): void {
@@ -611,7 +625,7 @@ export async function upsertPullRequestCommentWithClient(
   }
 
   const existing = (await client.listIssueComments({ repository: input.repository, issueNumber: pullNumber })).find(
-    (comment) => comment.body.includes(marker)
+    (comment) => isOwnedPullRequestCommentBody(comment.body, marker)
   );
 
   if (existing) {
@@ -645,6 +659,10 @@ export async function upsertPullRequestCommentWithClient(
     body: created.body,
     marker
   };
+}
+
+function isOwnedPullRequestCommentBody(body: string, marker: string): boolean {
+  return body.trimStart().startsWith(marker);
 }
 
 export function extractWorkflowLogArchiveText(bytes: Uint8Array): string {

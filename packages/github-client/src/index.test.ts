@@ -320,6 +320,36 @@ describe("GitHub client", () => {
     ]);
   });
 
+  it("does not update a human comment that only contains the marker later in the body", async () => {
+    const client = new FakeGitHubClient({
+      issueComments: {
+        [githubFixtureKey(repository, 456)]: [
+          { id: 20, body: `Human review note\n\nQuoting marker for context: ${marker}` }
+        ]
+      }
+    });
+
+    const result = await client.upsertPullRequestComment({
+      repository,
+      pullNumber: 456,
+      body: `${marker}\n\nnew report`,
+      marker
+    });
+
+    expect(result.action).toBe("created");
+    expect(result.commentId).toBe(21);
+    expect(client.issueCommentWrites).toEqual([
+      expect.objectContaining({
+        action: "created",
+        comment: expect.objectContaining({ id: 21, body: `${marker}\n\nnew report` })
+      })
+    ]);
+    await expect(client.listIssueComments({ repository, issueNumber: 456 })).resolves.toEqual([
+      { id: 20, body: `Human review note\n\nQuoting marker for context: ${marker}` },
+      expect.objectContaining({ id: 21, body: `${marker}\n\nnew report` })
+    ]);
+  });
+
   it("surfaces fake pull request comment write permission failures without tokens", async () => {
     const client = new FakeGitHubClient({
       issueCommentWriteError: "Resource not accessible by integration"

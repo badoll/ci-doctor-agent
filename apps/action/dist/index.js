@@ -146,6 +146,7 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
           workflowJobs: logResult.workflowJobs,
           repositoryContext,
           prNumber: diffResult.pullNumber,
+          prDiffUnavailableReason: diffResult.unavailableReason,
           source: "github-actions"
       });
       const report = await createDiagnosisProvider({ provider: request.provider }).diagnose(context);
@@ -214,11 +215,19 @@ __modules.set("apps/action/dist-tsc/index.js", (exports) => {
               unavailableReason: "no PR number was provided and the workflow event did not include one"
           };
       }
-      const result = await client.fetchPullRequestDiff({ repository, pullNumber });
-      return {
-          diff: result.diff,
-          pullNumber: result.pullNumber
-      };
+      try {
+          const result = await client.fetchPullRequestDiff({ repository, pullNumber });
+          return {
+              diff: result.diff,
+              pullNumber: result.pullNumber
+          };
+      }
+      catch (error) {
+          return {
+              pullNumber,
+              unavailableReason: safeStatusMessage(error)
+          };
+      }
   }
   async function fetchSelectedWorkflowRunJobLogs(client, repository, runId) {
       const jobs = await client.listWorkflowRunJobs({ repository, runId });
@@ -736,8 +745,11 @@ __modules.set("packages/agent-core/dist/model-context.js", (exports) => {
           return "";
       }
       const changedFiles = context.pr.changedFiles.length > 0 ? context.pr.changedFiles.join(", ") : "None detected";
+      const diffUnavailable = context.pr.diffUnavailableReason
+          ? `\nDiff: Unavailable (${context.pr.diffUnavailableReason})`
+          : "";
       const diff = context.pr.diffExcerpt ? `\nDiff Excerpt:\n${truncate(context.pr.diffExcerpt, maxDiffChars)}` : "";
-      return `## Pull Request Context\nChanged Files: ${changedFiles}${diff}`;
+      return `## Pull Request Context\nChanged Files: ${changedFiles}${diffUnavailable}${diff}`;
   }
   function renderRepositoryContext(context, maxExcerptChars) {
       const repositoryContext = context.repositoryContext;
@@ -776,8 +788,7 @@ __modules.set("packages/agent-core/dist/model-context.js", (exports) => {
   }
   function redactProviderBoundarySecrets(input) {
       return input
-          .replace(/\bghp_[A-Za-z0-9_]{20,}\b/g, "[REDACTED:github-token]")
-          .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED:github-token]")
+          .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[REDACTED:github-token]")
           .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED:openai-key]")
           .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:aws-key]")
           .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi, "Bearer [REDACTED:bearer-token]")
@@ -806,10 +817,13 @@ __modules.set("packages/context-builder/dist/index.js", (exports) => {
       const maxDiffChars = input.maxDiffChars ?? defaultContextBudgets.maxDiffChars;
       const redactedLog = redactSecrets(input.rawLog);
       const redactedDiff = input.diff ? redactSecrets(input.diff) : undefined;
+      const redactedDiffUnavailableReason = input.prDiffUnavailableReason
+          ? redactSecrets(input.prDiffUnavailableReason)
+          : undefined;
       const compactLogExcerpt = truncateMiddle(redactedLog.text, maxLogChars);
       const compactDiffExcerpt = redactedDiff ? truncateMiddle(redactedDiff.text, maxDiffChars) : undefined;
       const changedFiles = input.diff ? parseChangedFiles(input.diff) : [];
-      const pr = buildPullRequestContext(input, changedFiles, compactDiffExcerpt);
+      const pr = buildPullRequestContext(input, changedFiles, compactDiffExcerpt, redactedDiffUnavailableReason?.text);
       const repositoryContext = input.repositoryContext ? copyAndRedactRepositoryContext(input.repositoryContext) : undefined;
       return {
           source: input.source ?? "local-file",
@@ -820,7 +834,10 @@ __modules.set("packages/context-builder/dist/index.js", (exports) => {
           pr,
           signals: parseLog(compactLogExcerpt),
           compactLogExcerpt,
-          redactionCount: redactedLog.redactionCount + (redactedDiff?.redactionCount ?? 0) + (repositoryContext?.redactionCount ?? 0),
+          redactionCount: redactedLog.redactionCount +
+              (redactedDiff?.redactionCount ?? 0) +
+              (redactedDiffUnavailableReason?.redactionCount ?? 0) +
+              (repositoryContext?.redactionCount ?? 0),
           tokenBudget: {
               maxLogChars,
               maxDiffChars
@@ -1060,8 +1077,8 @@ __modules.set("packages/context-builder/dist/index.js", (exports) => {
   function isNodeError(error) {
       return error instanceof Error && "code" in error;
   }
-  function buildPullRequestContext(input, changedFiles, diffExcerpt) {
-      if (!input.diff && input.prNumber === undefined && changedFiles.length === 0) {
+  function buildPullRequestContext(input, changedFiles, diffExcerpt, diffUnavailableReason) {
+      if (!input.diff && input.prNumber === undefined && changedFiles.length === 0 && !diffUnavailableReason) {
           return undefined;
       }
       return {
@@ -1070,7 +1087,8 @@ __modules.set("packages/context-builder/dist/index.js", (exports) => {
           baseRef: input.baseRef,
           headRef: input.headRef,
           changedFiles,
-          diffExcerpt
+          diffExcerpt,
+          diffUnavailableReason
       };
   }
   exports.buildFailureContextPack = buildFailureContextPack;
@@ -1528,12 +1546,7 @@ __modules.set("packages/log-parser/dist/redact.js", (exports) => {
       {
           label: "github-token",
           replacement: "[REDACTED:github-token]",
-          pattern: /\bghp_[A-Za-z0-9_]{20,}\b/g
-      },
-      {
-          label: "github-token",
-          replacement: "[REDACTED:github-token]",
-          pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g
+          pattern: /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g
       },
       {
           label: "openai-key",
@@ -1783,6 +1796,7 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       workflowRunLogs;
       workflowJobLogs;
       pullRequestDiffs;
+      pullRequestDiffError;
       issueComments;
       issueCommentWriteError;
       nextIssueCommentId;
@@ -1792,6 +1806,7 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
           this.workflowRunLogs = toMap(options.workflowRunLogs);
           this.workflowJobLogs = toMap(options.workflowJobLogs);
           this.pullRequestDiffs = toMap(options.pullRequestDiffs);
+          this.pullRequestDiffError = options.pullRequestDiffError;
           this.issueComments = toIssueCommentMap(options.issueComments);
           this.issueCommentWriteError = options.issueCommentWriteError;
           this.nextIssueCommentId = nextIssueCommentId(this.issueComments);
@@ -1835,6 +1850,7 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       }
       async fetchPullRequestDiff(input) {
           const pullNumber = normalizePositiveId(input.pullNumber, "pullNumber");
+          this.throwPullRequestDiffError();
           const key = githubFixtureKey(input.repository, pullNumber);
           const diff = this.pullRequestDiffs.get(key);
           if (diff === undefined) {
@@ -1885,6 +1901,15 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       async upsertPullRequestComment(input) {
           return upsertPullRequestCommentWithClient(this, input);
       }
+      throwPullRequestDiffError() {
+          if (!this.pullRequestDiffError) {
+              return;
+          }
+          if (this.pullRequestDiffError instanceof Error) {
+              throw this.pullRequestDiffError;
+          }
+          throw new GitHubClientError(this.pullRequestDiffError);
+      }
       throwIssueCommentWriteError() {
           if (!this.issueCommentWriteError) {
               return;
@@ -1927,7 +1952,7 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
       if (!marker) {
           throw new GitHubClientError("A non-empty pull request comment marker is required.");
       }
-      const existing = (await client.listIssueComments({ repository: input.repository, issueNumber: pullNumber })).find((comment) => comment.body.includes(marker));
+      const existing = (await client.listIssueComments({ repository: input.repository, issueNumber: pullNumber })).find((comment) => isOwnedPullRequestCommentBody(comment.body, marker));
       if (existing) {
           const updated = await client.updateIssueComment({
               repository: input.repository,
@@ -1958,6 +1983,9 @@ __modules.set("packages/github-client/dist/index.js", (exports) => {
           body: created.body,
           marker
       };
+  }
+  function isOwnedPullRequestCommentBody(body, marker) {
+      return body.trimStart().startsWith(marker);
   }
   function extractWorkflowLogArchiveText(bytes) {
       const buffer = Buffer.from(bytes);
@@ -2287,7 +2315,10 @@ __modules.set("packages/reporter/dist/markdown.js", (exports) => {
           context.repo ? `- Repository: ${context.repo}` : undefined,
           context.runId ? `- Workflow Run: ${context.runId}` : undefined,
           context.pr?.number ? `- Pull Request: #${context.pr.number}` : undefined,
-          jobSummary ? `- Jobs: ${jobSummary}` : undefined
+          jobSummary ? `- Jobs: ${jobSummary}` : undefined,
+          context.pr?.diffUnavailableReason
+              ? `- Pull Request Diff: Unavailable (${context.pr.diffUnavailableReason})`
+              : undefined
       ].filter(Boolean);
       return `${metadata.join("\n")}${metadata.length > 0 ? "\n" : ""}- Changed Files: ${changedFileSummary}${extraCount}
   - Redactions Applied: ${context.redactionCount}`;

@@ -32,6 +32,33 @@ index 123..456 100644
     expect(context.redactionCount).toBeGreaterThanOrEqual(2);
   });
 
+  it("redacts modern GitHub token prefixes before returning context", () => {
+    const rawTokens = [
+      "gho_1234567890abcdefghijklmnopqrstuvwxyz",
+      "ghu_1234567890abcdefghijklmnopqrstuvwxyz",
+      "ghs_1234567890abcdefghijklmnopqrstuvwxyz"
+    ];
+    const context = buildFailureContextPack({
+      rawLog: `FAILED tests/test_auth.py::x - ${rawTokens[0]}`,
+      diff: `diff --git a/src/auth.ts b/src/auth.ts
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1 +1 @@
+-old
++${rawTokens[1]}`,
+      prNumber: 456,
+      prDiffUnavailableReason: `Unable to fetch PR diff: 403 Forbidden for token ${rawTokens[2]}`
+    });
+    const serialized = JSON.stringify(context);
+
+    for (const token of rawTokens) {
+      expect(serialized).not.toContain(token);
+    }
+    expect(context.pr?.number).toBe(456);
+    expect(context.pr?.diffUnavailableReason).toContain("[REDACTED:github-token]");
+    expect(context.redactionCount).toBeGreaterThanOrEqual(rawTokens.length);
+  });
+
   it("truncates context deterministically", () => {
     const text = `${"a".repeat(100)}important-tail`;
     expect(truncateMiddle(text, 60)).toHaveLength(60);
